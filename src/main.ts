@@ -18,7 +18,9 @@ const QUALITY: Record<QualityLevel, { blades: number; tile: number; dpr: number 
   medium: { blades: 110_000, tile: 58, dpr: 1 },
   high: { blades: 180_000, tile: 70, dpr: 1.5 },
 };
-let quality = (params.get('q') as QualityLevel) || (localStorage.getItem('wind.q') as QualityLevel) || 'high';
+let savedQ: string | null = null;
+try { savedQ = localStorage.getItem('wind.q'); } catch { /* storage blocked */ }
+let quality = (params.get('q') as QualityLevel) || (savedQ as QualityLevel) || 'high';
 if (!QUALITY[quality]) quality = 'high';
 // painterly filter: on for High by default, ?kuw=0/1 overrides
 const kuwParam = params.get('kuw');
