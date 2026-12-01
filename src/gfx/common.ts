@@ -3,24 +3,25 @@ import { WORLD_SIZE } from '../world/layout';
 
 const c = (hex: string) => new THREE.Color(hex);
 
-/** Golden-hour palette. Every colour here is chosen; keep it limited. */
+/** Sundarbans dawn palette: acid chartreuse + deep teal-black. Orange is the only warm accent. */
 export const PALETTE = {
-  skyZenith: '#4b90d4',
-  skyMid: '#a3cfe8',
-  skyHorizon: '#f3e0c6', // peach, away from the sun
-  skyHorizonSun: '#ffdc94', // gold, toward the sun
-  sunGlow: '#ffe2a8',
-  aerial: '#9fbfd6', // what mid-distance layers fade toward (blue)
-  lightSun: '#ffe9b8', // lit band multiplier (warm)
-  lightMid: '#c3d0b4', // mid band
-  lightShadow: '#4a9490', // coloured shadow (teal-blue / violet)
-  lightShadowDeep: '#3b6f8e',
+  skyZenith: '#1f4a4c',
+  skyMid: '#4f7a68',
+  skyHorizon: '#9db47a', // misty green away from the sun
+  skyHorizonSun: '#dfe39a', // pale acid dawn toward the sun
+  sunGlow: '#eef0a8',
+  aerial: '#3f6a66', // mid-distance fades toward misty teal
+  lightSun: '#f4f6a0', // light pool multiplier (acid, warm-ish)
+  lightMid: '#7f9c86',
+  lightShadow: '#2f6168', // deep teal shade
+  lightShadowDeep: '#173845',
+  accent: '#f0662e', // orange: tiger, boat, fish, lotus
 };
 
 export type Shared = ReturnType<typeof createShared>;
 
 export function createShared(noise: THREE.Texture, ground: THREE.Texture, masks: THREE.Texture, groundRes: number, trail: THREE.Texture) {
-  const sunDir = new THREE.Vector3(-0.9, 0.24, -0.36).normalize();
+  const sunDir = new THREE.Vector3(0.55, 0.5, -0.67).normalize();
   return {
     uTime: { value: 0 },
     uSunDir: { value: sunDir },
@@ -30,14 +31,15 @@ export function createShared(noise: THREE.Texture, ground: THREE.Texture, masks:
     uSkyHorizonSun: { value: c(PALETTE.skyHorizonSun) },
     uSunGlow: { value: c(PALETTE.sunGlow) },
     uAerial: { value: c(PALETTE.aerial) },
-    uLightSun: { value: c(PALETTE.lightSun).multiplyScalar(1.35) },
+    uLightSun: { value: c(PALETTE.lightSun).multiplyScalar(1.45) },
     uLightMid: { value: c(PALETTE.lightMid) },
     uLightShadow: { value: c(PALETTE.lightShadow) },
     uLightShadowDeep: { value: c(PALETTE.lightShadowDeep) },
-    uFogDensity: { value: 0.0016 },
-    uFogHeightFalloff: { value: 0.09 },
-    uAerialDensity: { value: 0.0045 },
-    uCloudShadow: { value: 0.55 },
+    uFogDensity: { value: 0.0025 },
+    uFogHeightFalloff: { value: 0.12 },
+    uAerialDensity: { value: 0.004 },
+    uCloudShadow: { value: 1.0 },
+    uMistClear: { value: 0 },
     uWindDir: { value: new THREE.Vector2(0.8, 0.6).normalize() },
     tNoise: { value: noise },
     tGround: { value: ground },
@@ -56,7 +58,7 @@ uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uSkyZenith, uSkyMid, uSkyHorizon, uSkyHorizonSun, uSunGlow, uAerial;
 uniform vec3 uLightSun, uLightMid, uLightShadow, uLightShadowDeep;
-uniform float uFogDensity, uFogHeightFalloff, uAerialDensity, uCloudShadow;
+uniform float uFogDensity, uFogHeightFalloff, uAerialDensity, uCloudShadow, uMistClear;
 uniform vec2 uWindDir;
 uniform sampler2D tNoise;
 uniform sampler2D tGround;
@@ -102,13 +104,23 @@ vec3 toonLight(float ndl, float shade){
   return c;
 }
 
-// Drifting cloud shadows (big, soft, painterly).
+// Canopy light: hard pools of sun breaking through the mangrove canopy.
+// Returns shade: 0 = in a light pool, 1 = deep shadow. Pools are stretched
+// along the low dawn sun, with diagonal shafts and fine dapple.
+float canopyLit(vec3 wp){
+  vec2 sd = normalize(uSunDir.xz);
+  vec2 p = wp.xz - sd * (wp.y / max(uSunDir.y, 0.2)); // project along the sun
+  vec2 q = vec2(dot(p, sd), dot(p, vec2(-sd.y, sd.x)));
+  float sway = sin(uTime * 0.35) * 0.4;
+  float big = texture2D(tNoise, vec2(q.x * 0.006, q.y * 0.016) + vec2(0.13, sway * 0.004)).r;
+  float mid = texture2D(tNoise, vec2(q.x * 0.02, q.y * 0.05) + 0.37).g;
+  float fine = texture2D(tNoise, p * 0.16 + vec2(uTime * 0.004, sway * 0.01)).b;
+  float shaft = texture2D(tNoise, vec2(q.y * 0.03, 0.5)).a; // long diagonal bands
+  float n = big * 0.55 + mid * 0.3 + fine * 0.15 + smoothstep(0.55, 0.7, shaft) * 0.12;
+  return smoothstep(0.57, 0.6, n);
+}
 float cloudShade(vec3 wp){
-  vec2 p = wp.xz - uSunDir.xz / max(uSunDir.y, 0.15) * (wp.y * 0.2);
-  float n = texture2D(tNoise, p * 0.0042 + uTime * vec2(0.0016, 0.0009)).r;
-  float n2 = texture2D(tNoise, p * 0.013 + uTime * vec2(0.003, 0.001)).g;
-  n = n * 0.75 + n2 * 0.25;
-  return smoothstep(0.5, 0.62, n) * uCloudShadow;
+  return (1.0 - canopyLit(wp)) * uCloudShadow;
 }
 
 vec3 applyFog(vec3 col, vec3 wp){

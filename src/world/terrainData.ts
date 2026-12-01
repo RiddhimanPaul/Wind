@@ -1,53 +1,42 @@
 import * as THREE from 'three';
 import { fbm, smoothstep, lerp, clamp } from '../gfx/noise';
-import { HILLS, ISLAND_RADIUS, SPOTS, WORLD_SIZE } from './layout';
+import { CHANNEL, CHANNEL_WIDTH, CREEKS, LAGOONS, WORLD_SIZE } from './layout';
 
-/** Analytic island height (CPU). Sea level is 0. */
-export function heightAt(x: number, z: number): number {
-  // Wobbly coastline.
-  const ang = Math.atan2(z, x);
-  const coastN = fbm(Math.cos(ang) * 1.6 + 10, Math.sin(ang) * 1.6 + 10, 4, 3);
-  const R = ISLAND_RADIUS * (0.86 + 0.32 * coastN);
-  let r = Math.hypot(x, z);
-
-  // Harbour cove: pull the coast inward in an elliptical bay.
-  const hb = SPOTS.harbour;
-  const dhx = x - hb.x, dhz = z - hb.z;
-  const cove = Math.exp(-(dhx * dhx + dhz * dhz) / (2 * hb.r * hb.r));
-  r += cove * 30;
-
-  const land = 1 - smoothstep(R * 0.72, R * 1.02, r);
-  // Base profile: plateau inland, gentle beach shelf, then drop to sea floor.
-  let h = lerp(-9, 2.2, Math.pow(land, 0.7));
-  // Beach shelf flattening near the shoreline.
-  const shore = smoothstep(R * 0.98, R * 0.78, r);
-  h = lerp(h, Math.max(h, 0.5 + 0.9 * shore), smoothstep(0.08, 0.35, land) * (1 - smoothstep(0.35, 0.6, land)));
-
-  // Hills (smooth, rounded — like painted bumps).
-  // domain-warp so hills are lumpy and leaning, not perfect domes
-  const wx = x + (fbm(x * 0.02 + 3, z * 0.02, 3, 41) - 0.5) * 22;
-  const wz = z + (fbm(x * 0.02, z * 0.02 + 7, 3, 43) - 0.5) * 22;
-  for (const hl of HILLS) {
-    const dx = wx - hl.x, dz = wz - hl.z;
-    const d = Math.sqrt(dx * dx + dz * dz) / hl.r;
-    h += hl.h * Math.pow(smoothstep(1.45, 0.0, d), 1.3) * land;
+function distToPolyline(x: number, z: number, pts: [number, number][]) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+    const dx = bx - ax, dz = bz - az;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
   }
-  // Rolling meadow undulation.
-  h += (fbm(x * 0.03, z * 0.03, 4, 7) - 0.5) * 3.2 * land;
-  h += (fbm(x * 0.09, z * 0.09, 2, 9) - 0.5) * 0.6 * land;
+  return best;
+}
 
-  // Keep the bare field fairly flat.
-  const bf = SPOTS.bareField;
-  const fdist = Math.hypot(x - bf.x, z - bf.z) / bf.r;
-  const flat = 1 - smoothstep(0.6, 1.3, fdist);
-  h = lerp(h, 2.8 + (fbm(x * 0.05, z * 0.05, 2, 4) - 0.5) * 0.8, flat * 0.75);
+/** Signed distance-ish: negative inside water channels, positive on the banks. */
+export function waterDistance(x: number, z: number) {
+  const wx = x + (fbm(x * 0.03, z * 0.03, 3, 61) - 0.5) * 10;
+  const wz = z + (fbm(x * 0.03 + 5, z * 0.03, 3, 67) - 0.5) * 10;
+  let d = distToPolyline(wx, wz, CHANNEL) - CHANNEL_WIDTH * (0.8 + 0.5 * fbm(x * 0.02, z * 0.02, 2, 71));
+  for (const c of CREEKS) d = Math.min(d, distToPolyline(wx, wz, c) - 4.5);
+  for (const l of LAGOONS) d = Math.min(d, Math.hypot(wx - l.x, wz - l.z) - l.r);
+  // scattered flooded pockets in the forest floor
+  const pocket = (fbm(x * 0.045, z * 0.045, 3, 81) - 0.62) * -60;
+  return Math.min(d, pocket + 6);
+}
 
-  return h;
+/** Ground height (CPU). Water surface is 0; mud banks rise ~1 m above it. */
+export function heightAt(x: number, z: number): number {
+  const d = waterDistance(x, z);
+  let h = lerp(-1.6, 0.9, smoothstep(-5, 9, d + (fbm(x * 0.08, z * 0.08, 2, 5) - 0.5) * 4));
+  h += (fbm(x * 0.05, z * 0.05, 3, 7) - 0.5) * 0.7 * smoothstep(0, 8, d);
+  // the far north opens into the estuary
+  return lerp(h, -3, smoothstep(-130, -175, z));
 }
 
 export type GroundData = {
   texture: THREE.DataTexture; // RGBA half float: height, nx, nz, grass density
-  masks: THREE.DataTexture; // RGBA8: sand, rock, dryness, field
+  masks: THREE.DataTexture; // RGBA8: mud, -, -, -
   res: number;
   heights: Float32Array;
 };
@@ -68,16 +57,14 @@ export function makeHeightSampler(heights: Float32Array, res: number) {
 export function bakeGround(res = 512): GroundData {
   const heights = new Float32Array(res * res);
   const cell = WORLD_SIZE / (res - 1);
-  for (let j = 0; j < res; j++) {
-    for (let i = 0; i < res; i++) {
-      const x = -WORLD_SIZE / 2 + i * cell;
-      const z = -WORLD_SIZE / 2 + j * cell;
-      heights[j * res + i] = heightAt(x, z);
-    }
-  }
+  for (let j = 0; j < res; j++)
+    for (let i = 0; i < res; i++)
+      heights[j * res + i] = heightAt(-WORLD_SIZE / 2 + i * cell, -WORLD_SIZE / 2 + j * cell);
+
   const half = new Uint16Array(res * res * 4);
   const masks = new Uint8Array(res * res * 4);
   const toH = THREE.DataUtils.toHalfFloat;
+  const n = new THREE.Vector3();
   for (let j = 0; j < res; j++) {
     for (let i = 0; i < res; i++) {
       const idx = j * res + i;
@@ -85,39 +72,23 @@ export function bakeGround(res = 512): GroundData {
       const hR = heights[j * res + Math.min(i + 1, res - 1)];
       const hD = heights[Math.max(j - 1, 0) * res + i];
       const hU = heights[Math.min(j + 1, res - 1) * res + i];
-      const n = new THREE.Vector3(hL - hR, 2 * cell, hD - hU).normalize();
+      n.set(hL - hR, 2 * cell, hD - hU).normalize();
       const h = heights[idx];
       const x = -WORLD_SIZE / 2 + i * cell;
       const z = -WORLD_SIZE / 2 + j * cell;
-
-      const slope = 1 - n.y;
-      const sand = 1 - smoothstep(0.9, 1.7, h + (fbm(x * 0.08, z * 0.08, 2, 5) - 0.5) * 0.8);
-      const rock = smoothstep(0.1, 0.2, slope);
-      const dp = SPOTS.dryPatch;
-      const dry = 1 - smoothstep(0.55, 1.05, Math.hypot(x - dp.x, z - dp.z) / dp.r + (fbm(x * 0.1, z * 0.1, 3, 8) - 0.5) * 0.5);
-      const bf = SPOTS.bareField;
-      const field = 1 - smoothstep(0.7, 1.05, Math.hypot(x - bf.x, z - bf.z) / bf.r + (fbm(x * 0.1, z * 0.1, 3, 6) - 0.5) * 0.35);
-
-      // Grass density: everywhere on land except beach and rock; patchy at the edges.
-      const patch = fbm(x * 0.05, z * 0.05, 3, 21);
-      let grass = (1 - sand) * (1 - rock) * smoothstep(0.2, 0.45, patch + 0.25);
-      grass = clamp(grass, 0, 1);
-
+      const mud = 1 - smoothstep(0.25, 0.65, h + (fbm(x * 0.1, z * 0.1, 2, 5) - 0.5) * 0.3);
+      const patch = fbm(x * 0.06, z * 0.06, 3, 21);
+      const grass = clamp(smoothstep(0.35, 0.6, h) * smoothstep(0.35, 0.55, patch), 0, 1);
       half[idx * 4 + 0] = toH(h);
       half[idx * 4 + 1] = toH(n.x);
       half[idx * 4 + 2] = toH(n.z);
       half[idx * 4 + 3] = toH(grass);
-      masks[idx * 4 + 0] = Math.round(sand * 255);
-      masks[idx * 4 + 1] = Math.round(rock * 255);
-      masks[idx * 4 + 2] = Math.round(dry * 255);
-      masks[idx * 4 + 3] = Math.round(field * 255);
+      masks[idx * 4 + 0] = Math.round(mud * 255);
     }
   }
   const texture = new THREE.DataTexture(half, res, res, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
-  texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.needsUpdate = true;
-
   const mtex = new THREE.DataTexture(masks, res, res, THREE.RGBAFormat);
   mtex.magFilter = mtex.minFilter = THREE.LinearFilter;
   mtex.needsUpdate = true;
