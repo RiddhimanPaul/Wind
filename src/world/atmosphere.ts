@@ -34,8 +34,11 @@ export function createMist(shared: Shared) {
         void main(){
           vec2 xz = vWorld.xz;
           vec2 drift = uTime * vec2(0.25 + uLayer * 0.12, 0.08) ;
-          float n = texture2D(tNoise, (xz + drift) * 0.012 + uLayer * 0.17).r * 0.6
-                  + texture2D(tNoise, (xz - drift * 0.6) * 0.04 + uLayer * 0.31).g * 0.4;
+          // smooth wisps stretched along the wind (no blocky texture noise)
+          vec2 wd = normalize(uWindDir);
+          vec2 p = xz + drift;
+          vec2 sp = vec2(dot(p, wd) * 0.35, dot(p, vec2(-wd.y, wd.x)));
+          float n = 0.5 + gnoise(sp * 0.03 + uLayer * 7.1) * 0.7 + gnoise(sp * 0.09 + uLayer * 3.3) * 0.3;
           float a = smoothstep(0.45, 0.85, n) * uOpacity;
           // the wind trail tears holes in the mist too
           vec2 tuv = (xz - uTrailCenter) / uTrailSize + 0.5;
@@ -43,10 +46,10 @@ export function createMist(shared: Shared) {
           a *= 1.0 - texture2D(tTrail, tuv).a * tin;
           float d = length(vWorld - cameraPosition);
           a *= smoothstep(4.0, 14.0, d);
-          float lit = canopyLit(vWorld);
+          float lit = groundLit(vWorld);
           vec3 col = mix(uMistShade, uMistLit, lit * 0.85);
           col = applyFog(col, vWorld);
-          gl_FragColor = vec4(col, a * mix(0.2, 1.5, lit));
+          gl_FragColor = vec4(col, a * mix(0.12, 0.5, lit));
         }`,
       transparent: true,
       depthWrite: false,
@@ -86,7 +89,7 @@ export function createRays(shared: Shared, count = 70, tile = 90) {
       uCenter: { value: new THREE.Vector2() },
       uTile: { value: tile },
       uRayCol: { value: new THREE.Color('#e9f29a') },
-      uStrength: { value: 0.11 },
+      uStrength: { value: 0.085 },
     },
     vertexShader: /* glsl */ `
       ${COMMON_GLSL}
@@ -100,14 +103,14 @@ export function createRays(shared: Shared, count = 70, tile = 90) {
         vec2 local = aInst.xy;
         vec2 xz = local + uTile * floor((uCenter - local) / uTile + 0.5);
         vec3 base = vec3(xz.x, 0.0, xz.y);
-        float lit = canopyLit(base);
+        float lit = groundLit(base);
         float dc = length(xz - uCenter) / (uTile * 0.5);
         lit *= 1.0 - smoothstep(0.6, 1.0, dc);
         float len = 26.0 / max(uSunDir.y, 0.2);
         vec3 axis = uSunDir;
         vec3 mid = base + axis * len * 0.5;
         vec3 side = normalize(cross(axis, normalize(mid - cameraPosition)));
-        float w = mix(0.8, 3.2, aInst.z) * lit;
+        float w = mix(0.8, 3.2, aInst.z) * step(0.6, lit);
         vec3 wp = base + axis * len * position.y + side * position.x * w;
         vUv = position.xy;
         vLit = lit;

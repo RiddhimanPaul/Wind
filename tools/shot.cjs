@@ -12,7 +12,7 @@ const { chromium } = require('playwright');
   try { await p.waitForFunction((n) => (window.__frames || 0) >= n, +frames, { timeout: 240000, polling: 500 }); }
   catch (e) { logs.push('timeout waiting frames'); }
   const fr = await p.evaluate(() => window.__frames || 0);
-  await p.screenshot({ path: out });
+  await p.screenshot({ path: out, timeout: 240000 });
   console.log(`frames=${fr} ms=${Date.now() - t0}`);
   for (const l of logs.filter(l => !l.includes('[vite]')).slice(0, 30)) console.log(l);
   await b.close();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COMMON_GLSL, Shared } from '../gfx/common';
+import { MAX_FISH } from '../game/fish';
 
 /**
  * Dark glossy swamp water under a carpet of chartreuse duckweed.
@@ -13,18 +14,23 @@ export function createWater(shared: Shared) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       ...shared,
-      uWaterShade: { value: new THREE.Color('#05222a') },
-      uWaterLit: { value: new THREE.Color('#145560') },
-      uWaterDeep: { value: new THREE.Color('#0a3240') },
-      uWeedShade: { value: new THREE.Color('#6a8420') },
+      uWaterShade: { value: new THREE.Color('#010c10') },
+      uWaterLit: { value: new THREE.Color('#0c3a44') },
+      uWaterDeep: { value: new THREE.Color('#03161d') },
+      uWeedShade: { value: new THREE.Color('#5a7419') },
       uWeedMid: { value: new THREE.Color('#93a826') },
-      uWeedLit: { value: new THREE.Color('#c9d82a') },
+      uWeedLit: { value: new THREE.Color('#d2e22c') },
       uWeedHot: { value: new THREE.Color('#e9ea5a') },
       uPad: { value: new THREE.Color('#9bb23c') },
       uPadDark: { value: new THREE.Color('#35501e') },
       uLotus: { value: new THREE.Color('#f0662e') },
       uLotusPale: { value: new THREE.Color('#f7a070') },
       uCoverBias: { value: 0.0 },
+      uFishA: { value: Array.from({ length: MAX_FISH }, () => new THREE.Vector4()) },
+      uFishB: { value: Array.from({ length: MAX_FISH }, () => new THREE.Vector4()) },
+      uFishCount: { value: 0 },
+      uFishOrange: { value: new THREE.Color('#e8602a') },
+      uFishGreen: { value: new THREE.Color('#86b23a') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -38,6 +44,43 @@ export function createWater(shared: Shared) {
       uniform vec3 uWaterShade, uWaterLit, uWaterDeep, uWeedShade, uWeedMid, uWeedLit, uWeedHot;
       uniform vec3 uPad, uPadDark, uLotus, uLotusPale;
       uniform float uCoverBias;
+      uniform vec4 uFishA[${MAX_FISH}]; // x, z, heading, half-length
+      uniform vec4 uFishB[${MAX_FISH}]; // type, wiggle phase, fear, -
+      uniform int uFishCount;
+      uniform vec3 uFishOrange, uFishGreen;
+
+      // flat graphic fish silhouettes under the surface
+      vec4 fishAt(vec2 xz, float lit){
+        for (int i = 0; i < ${MAX_FISH}; i++) {
+          if (i >= uFishCount) break;
+          vec4 fa = uFishA[i];
+          vec2 d = xz - fa.xy;
+          float L = fa.w;
+          if (dot(d, d) > L * L * 2.6) continue;
+          vec4 fb = uFishB[i];
+          float ca = cos(fa.z), sa = sin(fa.z);
+          vec2 lq = vec2(dot(d, vec2(ca, sa)), dot(d, vec2(-sa, ca))) / L;
+          float u = lq.x;
+          float wig = sin(fb.y - u * 2.6) * 0.16 * (1.0 - u) * 0.5;
+          float v = lq.y - wig;
+          float aa = fwidth(u) * 1.5 + 1e-4;
+          // slender lens body, slightly fuller toward the head
+          float bw = 0.24 * sqrt(max(1.0 - u * u, 0.0)) * (u > 0.0 ? 1.0 : 1.0 + u * 0.35);
+          float body = (1.0 - smoothstep(bw - aa, bw + aa, abs(v))) * step(-0.9, u);
+          // forked tail
+          float tu = (-0.82 - u) / 0.5;
+          float tw = 0.04 + tu * 0.34;
+          float tail = step(0.0, tu) * step(tu, 1.0) * (1.0 - smoothstep(tw - aa, tw + aa, abs(v)))
+                     * (1.0 - step(abs(v), tu * tu * 0.22) * step(0.55, tu));
+          float m = max(body, tail);
+          if (m > 0.0) {
+            vec3 c = fb.x < 0.5 ? uFishOrange : uFishGreen;
+            c *= mix(0.6, 1.15, lit);
+            return vec4(c, m * 0.92);
+          }
+        }
+        return vec4(0.0);
+      }
       varying vec3 vWorld;
 
       float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -64,21 +107,23 @@ export function createWater(shared: Shared) {
         float lit = 1.0 - shade;
 
         // ---------------- duckweed coverage ----------------
-        float n = texture2D(tNoise, xz * 0.0065 + 0.21).r * 0.62
-                + texture2D(tNoise, xz * 0.02 + 0.53).g * 0.28
-                + texture2D(tNoise, xz * 0.07 + 0.71).b * 0.10;
-        n = (n - 0.5) * 1.5 + 0.5; // stretch contrast: big decisive shapes
-        // weed piles up against the banks; the deep middle of channels stays open
-        float cover = n + smoothstep(1.0, 0.15, depth) * 0.3 - smoothstep(0.9, 1.5, depth) * 0.12 + uCoverBias;
-        // ragged, torn-paper edge
-        cover += (texture2D(tNoise, xz * 0.37).b - 0.5) * 0.05 + (texture2D(tNoise, xz * 1.1).g - 0.5) * 0.02;
+        // flowing, torn-paper shapes: smooth gradient noise, domain-warped and
+        // stretched along the slow current
+        vec2 fdir = normalize(vec2(0.8, -0.5));
+        vec2 fp = vec2(dot(xz, fdir) * 0.55, dot(xz, vec2(-fdir.y, fdir.x)));
+        vec2 warp = vec2(gnoise(fp * 0.018 + 3.1), gnoise(fp * 0.018 + 17.3)) * 22.0;
+        vec2 wp2 = fp + warp;
+        float n = 0.5 + gnoise(wp2 * 0.022) * 0.85 + gnoise(wp2 * 0.055 + 5.0) * 0.35;
+        float cover = n + smoothstep(1.0, 0.15, depth) * 0.3 - smoothstep(0.9, 1.5, depth) * 0.08 + uCoverBias;
+        // fibrous torn edge: fine smooth jitter, itself warped so it streams
+        cover += gnoise(xz * 0.32 + warp * 0.08) * 0.07 + gnoise(xz * 1.1 + warp * 0.2) * 0.025;
         // wind trail clears the weed (R,G = push, B = turbulence, A = clear amount)
         vec2 tuv = (xz - uTrailCenter) / uTrailSize + 0.5;
         float tin = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);
         float clearAmt = texture2D(tTrail, tuv).a * tin;
         cover -= clearAmt * 0.9;
 
-        float e = cover - 0.45;
+        float e = cover - 0.42;
         float fw = fwidth(e) * 1.2 + 1e-4;
         float weed = smoothstep(-fw, fw, e);
 
@@ -86,8 +131,8 @@ export function createWater(shared: Shared) {
         float wn = texture2D(tNoise, xz * vec2(0.02, 0.05) + 0.1).r;
         vec2 sd = normalize(vec2(0.8, -0.45));
         float stroke = texture2D(tNoise, vec2(dot(xz, sd) * 0.04, dot(xz, vec2(-sd.y, sd.x)) * 0.22)).g;
-        vec3 water = mix(uWaterShade, uWaterDeep, smoothstep(0.3, 0.8, wn) * 0.7 + stroke * 0.3);
-        water = mix(water, uWaterLit * (0.85 + stroke * 0.4), lit * 0.8);
+        vec3 water = mix(uWaterShade, uWaterDeep, smoothstep(0.3, 0.8, wn) * 0.6 + stroke * 0.4);
+        water = mix(water, uWaterLit * (0.7 + stroke * 0.6), lit * 0.22);
         // glossy: soft sheen from the bright gaps in the canopy + sparkle in pools
         vec3 v = normalize(vWorld - cameraPosition);
         vec3 h = normalize(uSunDir - v);
@@ -95,6 +140,9 @@ export function createWater(shared: Shared) {
         water += uWeedHot * sheen * 0.5 * lit;
         float sparkle = specks(xz + uTime * vec2(0.05, 0.02), 1.6, 0.06, 0.08, 0.16, 9.0);
         water = mix(water, uWeedHot * 1.2, sparkle * lit * 0.6);
+
+        vec4 fish = fishAt(xz, lit);
+        water = mix(water, fish.rgb, fish.a);
 
         // floating specks of duckweed on open water, denser near the edges
         float nearEdge = smoothstep(-0.09, 0.0, e);
@@ -105,7 +153,8 @@ export function createWater(shared: Shared) {
         float brk = smoothstep(0.35, 0.55, texture2D(tNoise, xz * 0.09).g);
         float l1 = 1.0 - smoothstep(0.0, fw * 1.6, abs(e + 0.045));
         float l2 = 1.0 - smoothstep(0.0, fw * 1.4, abs(e + 0.095));
-        float lines = max(l1 * brk, l2 * brk * 0.6) * smoothstep(0.02, 0.06, fw * 0.0 + abs(texture2D(tNoise, xz * 0.012).r - 0.5));
+        float nearTrail = smoothstep(0.01, 0.12, texture2D(tTrail, tuv + vec2(0.006, 0.0)).a + texture2D(tTrail, tuv - vec2(0.0, 0.006)).a) * tin;
+        float lines = max(l1, l2 * 0.75 * brk) * nearTrail;
         vec3 weedOnWater = mix(uWeedShade, uWeedLit, lit);
         water = mix(water, weedOnWater, saturate1(fl) * 0.95);
         water = mix(water, weedOnWater * 0.9, lines);
@@ -113,7 +162,7 @@ export function createWater(shared: Shared) {
         // ---------------- duckweed carpet ----------------
         float mott = texture2D(tNoise, xz * 0.06 + 0.4).r;
         float mott2 = texture2D(tNoise, xz * 0.25).b;
-        vec3 wLit = mix(uWeedLit, uWeedHot, smoothstep(0.45, 0.8, mott));
+        vec3 wLit = mix(uWeedLit, uWeedHot, smoothstep(0.45, 0.8, mott)) * 1.25;
         vec3 wSh = mix(uWeedShade, uWeedMid * 0.75, smoothstep(0.3, 0.8, mott) * 0.6);
         vec3 weedCol = mix(wSh, wLit, lit);
         weedCol *= 0.86 + mott2 * 0.28;

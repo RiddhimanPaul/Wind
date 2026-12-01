@@ -39,8 +39,7 @@ class GradeEffect extends Effect {
         // paper speckle: sparse light and dark flecks
         float sk = texture2D(tBrush, p * 7.0).b;
         float sk2 = texture2D(tBrush, p * 11.0 + 0.5).g;
-        c += smoothstep(0.78, 0.84, sk) * uSpeckle * vec3(0.9, 1.0, 0.6) * (0.3 + l2);
-        c *= 1.0 - smoothstep(0.8, 0.86, sk2) * uSpeckle * 1.5;
+        c *= 1.0 - smoothstep(0.84, 0.88, sk2) * uSpeckle * (sk * 0.0 + 1.2);
 
         // ragged painted vignette toward teal-black
         vec2 q = uv - 0.5;
@@ -53,7 +52,7 @@ class GradeEffect extends Effect {
       uniforms: new Map<string, THREE.Uniform>([
         ['uWarmth', new THREE.Uniform(0.4)],
         ['uSat', new THREE.Uniform(1.12)],
-        ['uLift', new THREE.Uniform(0.03)],
+        ['uLift', new THREE.Uniform(0.0)],
         ['uBrush', new THREE.Uniform(0.5)],
         ['uSpeckle', new THREE.Uniform(0.09)],
         ['uAspect', new THREE.Uniform(16 / 9)],

@@ -80,6 +80,12 @@ export function createTerrain(shared: Shared, size = 300, segments = 300) {
         vec3 other = mix(uEarth, sand, m.r);
         other = mix(other, uRock, m.g * (1.0 - m.r));
         other = mix(other, uSeabed, smoothstep(0.0, -1.5, vWorld.y));
+        // mud: wet sheen streaks + scattered dark pits and pale flecks
+        float pits = smoothstep(0.7, 0.74, texture2D(tNoise, vWorld.xz * 0.45).b);
+        float fleck = smoothstep(0.74, 0.78, texture2D(tNoise, vWorld.xz * 0.7 + 0.3).g);
+        other *= 0.75 + stroke * 0.5;
+        other = mix(other, other * 0.35, pits);
+        other = mix(other, other * 1.6, fleck * 0.6);
         other *= toonLight(ls, 0.0);
         float gm = grass * (1.0 - m.r) * (1.0 - m.g) * step(0.0, vWorld.y);
         vec3 col = mix(other, meadow, gm);
