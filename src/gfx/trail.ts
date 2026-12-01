@@ -44,11 +44,15 @@ export class WindTrail {
         uVel: { value: new THREE.Vector2() },
         uDt: { value: 0.016 },
         uTime: { value: 0 },
+        uBoatA: { value: new THREE.Vector2() },
+        uBoatB: { value: new THREE.Vector2() },
+        uBoatR: { value: 0 },
       },
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D tPrev, tNoise;
-        uniform vec2 uShift, uCenter, uA, uB, uVel;
+        uniform vec2 uShift, uCenter, uA, uB, uVel, uBoatA, uBoatB;
+        uniform float uBoatR;
         uniform float uTexel, uSize, uRadius, uStrength, uDt, uTime;
         varying vec2 vUv;
         vec4 prevAt(vec2 uv){
@@ -89,6 +93,18 @@ export class WindTrail {
             o.z = max(o.z, k);
             o.a = min(o.a + k * k * uDt * 5.0, 1.0);
           }
+          // the boat ploughs its own wake through the weed (bow -> stern capsule)
+          if (uBoatR > 0.0) {
+            vec2 bb = uBoatB - uBoatA;
+            float bt = clamp(dot(w - uBoatA, bb) / max(dot(bb, bb), 1e-4), 0.0, 1.0);
+            vec2 off = w - uBoatA - bb * bt;
+            float bd = length(off);
+            float bk = 1.0 - smoothstep(uBoatR * 0.5, uBoatR * (1.0 + rag * 0.5), bd);
+            if (bk > 0.0) {
+              o.a = min(o.a + bk * uDt * 4.0, 1.0);
+              o.xy = mix(o.xy, (bd > 1e-3 ? off / bd : vec2(0.0)) * 0.8, bk * 0.3);
+            }
+          }
           gl_FragColor = o;
         }`,
     });
@@ -100,6 +116,12 @@ export class WindTrail {
   /**
    * a,b: gust segment this frame (world xz). strength 0..~1.6.
    */
+  /** boat wake segment (bow, stern, half-width); r = 0 disables */
+  setBoat(a: THREE.Vector2, b: THREE.Vector2, r: number) {
+    const u = this.mat.uniforms;
+    u.uBoatA.value.copy(a); u.uBoatB.value.copy(b); u.uBoatR.value = r;
+  }
+
   update(renderer: THREE.WebGLRenderer, focus: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2, vel: THREE.Vector2,
     strength: number, radius: number, dt: number, time: number) {
     const cell = this.size / this.res;

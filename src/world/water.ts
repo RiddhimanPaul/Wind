@@ -26,6 +26,8 @@ export function createWater(shared: Shared) {
       uLotus: { value: new THREE.Color('#f0662e') },
       uLotusPale: { value: new THREE.Color('#f7a070') },
       uCoverBias: { value: 0.0 },
+      uPlug: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uHint: { value: new THREE.Vector4(0, 0, 1, 0) },
       uFishA: { value: Array.from({ length: MAX_FISH }, () => new THREE.Vector4()) },
       uFishB: { value: Array.from({ length: MAX_FISH }, () => new THREE.Vector4()) },
       uFishCount: { value: 0 },
@@ -44,6 +46,7 @@ export function createWater(shared: Shared) {
       uniform vec3 uWaterShade, uWaterLit, uWaterDeep, uWeedShade, uWeedMid, uWeedLit, uWeedHot;
       uniform vec3 uPad, uPadDark, uLotus, uLotusPale;
       uniform float uCoverBias;
+      uniform vec4 uPlug, uHint;
       uniform vec4 uFishA[${MAX_FISH}]; // x, z, heading, half-length
       uniform vec4 uFishB[${MAX_FISH}]; // type, wiggle phase, fear, -
       uniform int uFishCount;
@@ -115,6 +118,9 @@ export function createWater(shared: Shared) {
         vec2 wp2 = fp + warp;
         float n = 0.5 + gnoise(wp2 * 0.022) * 0.85 + gnoise(wp2 * 0.055 + 5.0) * 0.35;
         float cover = n + smoothstep(1.0, 0.15, depth) * 0.3 - smoothstep(0.9, 1.5, depth) * 0.08 + uCoverBias;
+        // goal 1: a dense plug of weed choking the channel
+        float pd = length(xz - uPlug.xy) / uPlug.z + gnoise(xz * 0.15) * 0.3;
+        cover += (1.0 - smoothstep(0.6, 1.0, pd)) * 0.6 * uPlug.w;
         // fibrous torn edge: fine smooth jitter, itself warped so it streams
         cover += gnoise(xz * 0.32 + warp * 0.08) * 0.07 + gnoise(xz * 1.1 + warp * 0.2) * 0.025;
         // wind trail clears the weed (R,G = push, B = turbulence, A = clear amount)
@@ -212,6 +218,14 @@ export function createWater(shared: Shared) {
           }
         }
 
+        // visual hint: a slow shimmer of bright specks where the wind is needed
+        if (uHint.w > 0.0) {
+          float hd = length(xz - uHint.xy) / uHint.z;
+          float pulse = 0.5 + 0.5 * sin(uTime * 2.0 - hd * 4.0);
+          float sh = specks(xz + vec2(sin(uTime * 0.7), cos(uTime * 0.6)) * 0.4, 0.9, 0.35, 0.12, 0.24, 21.0);
+          float glow = (1.0 - smoothstep(0.0, 1.0, hd)) * (0.5 + 0.5 * sin(uTime * 1.3));
+          col += uWeedHot * (2.2 * sh * pulse + 0.18 * glow) * uHint.w * (1.0 - smoothstep(0.6, 1.0, hd));
+        }
         col = applyFog(col, vWorld);
         gl_FragColor = vec4(col, 1.0);
       }`,

@@ -32,9 +32,10 @@ function tube(curve: THREE.Curve<THREE.Vector3>, segs: number, radial: number, r
 }
 
 /** Pick tree sites on the mud banks, spaced apart, kept off open water. */
-export function placeTrees(heightAt: (x: number, z: number) => number, count = 64): Tree[] {
+export function placeTrees(heightAt: (x: number, z: number) => number, count = 64,
+  forced: { x: number; z: number; r: number }[] = [], keepClear: { x: number; z: number; r: number }[] = []): Tree[] {
   const rnd = mulberry32(2024);
-  const trees: Tree[] = [];
+  const trees: Tree[] = forced.map((f) => ({ x: f.x, z: f.z, r: f.r, h: 15, ground: Math.max(heightAt(f.x, f.z), 0.3) }));
   let tries = 0;
   while (trees.length < count && tries < 6000) {
     tries++;
@@ -45,6 +46,7 @@ export function placeTrees(heightAt: (x: number, z: number) => number, count = 6
     const wd = waterDistance(x, z);
     if (wd > 9 && rnd() > 0.1) continue;
     const r = 6.5 + rnd() * 5.5;
+    if (keepClear.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + r * 0.8)) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < (t.r + r) * 0.62)) continue;
     trees.push({ x, z, r, h: 12 + rnd() * 7, ground: g });
   }
@@ -198,20 +200,25 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
       uLeafMid: { value: new THREE.Color('#1c3f22') },
       uLeafLit: { value: new THREE.Color('#8fae28') },
       uRustle: { value: 0 },
+      uRustlePos: { value: new THREE.Vector3(0, 0, 9) }, // x, z, radius
+      uLeafHint: { value: 0 },
     },
     vertexShader: /* glsl */ `
       ${COMMON_GLSL}
       attribute vec4 aCard;
       attribute vec4 aCluster;
       uniform float uRustle;
-      varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vSeed; varying float vDepth;
+      uniform vec3 uRustlePos;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vSeed; varying float vDepth; varying float vNear;
       void main(){
         vec3 c = aCard.xyz;
         float seed = aCluster.w;
         // sway with ambient wind and the player's gust
         vec2 bd; float ba;
         windAt(c.xz, seed, fract(seed * 7.0), vec2(1.0, 0.0), bd, ba);
-        float amp = 0.12 + ba * 0.35 + uRustle;
+        float near = 1.0 - smoothstep(uRustlePos.z * 0.5, uRustlePos.z, length(c.xz - uRustlePos.xy));
+        vNear = near;
+        float amp = 0.12 + ba * 0.35 + uRustle * near * (0.8 + 0.6 * sin(uTime * 17.0 + seed * 40.0));
         c.xz += bd * amp * sin(uTime * 2.2 + seed * 30.0) * 0.6 + bd * ba * 0.25;
         // card orientation: mostly facing up/out (seen from above), random spin
         vec3 sph = normalize(c - aCluster.xyz + vec3(0.0, 0.6, 0.0));
@@ -230,7 +237,8 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
     fragmentShader: /* glsl */ `
       ${COMMON_GLSL}
       uniform vec3 uLeafDeep, uLeafShade, uLeafMid, uLeafLit;
-      varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vSeed; varying float vDepth;
+      uniform float uLeafHint;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vSeed; varying float vDepth; varying float vNear;
       void main(){
         // ragged stippled blob of leaves
         vec2 q = vUv - 0.5;
@@ -246,6 +254,9 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
         col = mix(col, uLeafMid, smoothstep(0.0, 0.25, l));
         col = mix(col, uLeafLit * 1.2, smoothstep(0.5, 0.66, l + (n2 - 0.5) * 0.25));
         col *= 0.85 + n * 0.3;
+        // hint: leaves on the far-side tree glint, inviting a gust
+        float glint = step(0.93, fract(vSeed * 91.7 + floor(uTime * 1.5 + vSeed * 7.0) * 0.37));
+        col += uLeafLit * 1.4 * glint * vNear * uLeafHint * (0.5 + 0.5 * sin(uTime * 3.0 + vSeed * 20.0));
         col = applyFog(col, vWorld);
         gl_FragColor = vec4(col, 1.0);
       }`,

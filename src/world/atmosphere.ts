@@ -144,3 +144,61 @@ export function createRays(shared: Shared, count = 70, tile = 90) {
   mesh.renderOrder = 10;
   return { mesh, material: mat };
 }
+
+/**
+ * Goal 2: a thick bank of mist hiding the way home. Dense stacked layers in a
+ * disc; the gust tears holes in it (trail alpha) and `uAmount` burns it off.
+ */
+export function createMistBank(shared: Shared, x: number, z: number, r: number) {
+  const group = new THREE.Group();
+  const mats: THREE.ShaderMaterial[] = [];
+  const heights = [0.6, 1.6, 2.8, 4.2, 6.0, 8.0];
+  heights.forEach((y, i) => {
+    const geo = new THREE.PlaneGeometry(r * 3.4, r * 3.4, 1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        ...shared,
+        uLayer: { value: i },
+        uAmount: { value: 1 },
+        uBank: { value: new THREE.Vector3(x, z, r) },
+        uShadeC: { value: new THREE.Color('#1f4644') },
+        uLitC: { value: new THREE.Color('#e4efb0') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorld;
+        void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: /* glsl */ `
+        ${COMMON_GLSL}
+        uniform float uLayer, uAmount;
+        uniform vec3 uBank, uShadeC, uLitC;
+        varying vec3 vWorld;
+        void main(){
+          vec2 xz = vWorld.xz;
+          vec2 drift = uTime * vec2(0.18 + uLayer * 0.05, 0.06);
+          float n = 0.5 + gnoise((xz + drift) * 0.06 + uLayer * 5.3) * 0.7 + gnoise((xz - drift) * 0.16 + uLayer * 2.1) * 0.35;
+          float d = length(xz - uBank.xy) / uBank.z + gnoise(xz * 0.05 + uLayer) * 0.25;
+          float disc = 1.0 - smoothstep(0.45, 0.95, d / max(uAmount, 0.001) * mix(1.0, 0.6, uAmount));
+          float a = smoothstep(0.3, 0.85, n) * disc * (0.6 - uLayer * 0.05) * smoothstep(0.0, 0.25, uAmount);
+          vec2 tuv = (xz - uTrailCenter) / uTrailSize + 0.5;
+          float tin = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);
+          a *= 1.0 - texture2D(tTrail, tuv).a * tin * 0.9;
+          float lit = groundLit(vWorld);
+          // luminous where light catches the wisps, teal in the shade
+          vec3 col = mix(uShadeC, uLitC, smoothstep(0.35, 1.0, n) * 0.45 + lit * 0.5);
+          gl_FragColor = vec4(col, a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.renderOrder = 20 + i;
+    group.add(m);
+    mats.push(mat);
+  });
+  return {
+    group,
+    set amount(v: number) { mats.forEach((m) => (m.uniforms.uAmount.value = v)); group.visible = v > 0.01; },
+  };
+}

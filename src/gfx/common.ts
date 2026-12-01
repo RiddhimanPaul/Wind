@@ -43,6 +43,9 @@ export function createShared(noise: THREE.Texture, ground: THREE.Texture, masks:
     uMistClear: { value: 0 },
     uTrees: { value: Array.from({ length: MAX_TREES }, () => new THREE.Vector4(0, 0, 0, 0)) },
     uTreeCount: { value: 0 },
+    // forced light pools (x, z, radius, amount): tiger pool, revealed path, ending pool
+    uPools: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 1, 0)) },
+    uDawn: { value: 0 },
     uWindDir: { value: new THREE.Vector2(0.8, 0.6).normalize() },
     tNoise: { value: noise },
     tGround: { value: ground },
@@ -72,6 +75,8 @@ uniform vec2 uTrailCenter;
 uniform float uTrailSize;
 uniform vec4 uTrees[64]; // x, z, canopy radius, canopy height
 uniform int uTreeCount;
+uniform vec4 uPools[4];
+uniform float uDawn;
 
 float saturate1(float x){ return clamp(x, 0.0, 1.0); }
 
@@ -133,7 +138,8 @@ float canopyLit(vec3 wp){
   float mid = gnoise(vec2(qq.x * 0.05, qq.y * 0.11) + 3.7);
   float fine = gnoise(p * 0.35 + vec2(uTime * 0.03, sway * 0.05));
   float n = big * 0.75 + mid * 0.3 + fine * 0.08;
-  return smoothstep(0.13, 0.16, n);
+  float thr = 0.13 - uDawn * 0.07;
+  return smoothstep(thr, thr + 0.03, n);
 }
 
 // Shadow cast by the mangrove canopies (projected along the low sun), with
@@ -141,7 +147,7 @@ float canopyLit(vec3 wp){
 float treeShadow(vec3 wp){
   float s = 0.0;
   vec2 sxz = uSunDir.xz / max(uSunDir.y, 0.2);
-  float rag = texture2D(tNoise, wp.xz * 0.06).g - 0.5;
+  float rag = gnoise(wp.xz * 0.12) * 0.8;
   for (int i = 0; i < 64; i++) {
     if (i >= uTreeCount) break;
     vec4 t = uTrees[i];
@@ -149,11 +155,24 @@ float treeShadow(vec3 wp){
     float d = length(q - t.xy) / (t.z * 1.15);
     s = max(s, 1.0 - smoothstep(0.75, 1.0, d + rag * 0.45));
   }
-  float holes = smoothstep(0.66, 0.7, texture2D(tNoise, wp.xz * 0.2 + uTime * 0.003).b);
+  float holes = smoothstep(0.3, 0.36, gnoise(wp.xz * 0.42 + vec2(uTime * 0.02, 0.0)) + gnoise(wp.xz * 0.11 + 7.0) * 0.4);
   return s * (1.0 - holes * 0.9);
 }
+float forcedPools(vec3 wp){
+  float f = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 pl = uPools[i];
+    if (pl.w <= 0.0) continue;
+    vec2 sd = normalize(uSunDir.xz);
+    vec2 r = wp.xz - pl.xy;
+    vec2 q = vec2(dot(r, sd) * 0.7, dot(r, vec2(-sd.y, sd.x)));
+    float d = length(q) / pl.z + gnoise(wp.xz * 0.22) * 0.35 + gnoise(wp.xz * 0.7) * 0.08;
+    f = max(f, (1.0 - smoothstep(0.85, 1.0, d)) * pl.w);
+  }
+  return f;
+}
 float groundLit(vec3 wp){
-  return canopyLit(wp) * (1.0 - treeShadow(wp));
+  return max(canopyLit(wp) * (1.0 - treeShadow(wp) * (1.0 - uDawn * 0.25)), forcedPools(wp));
 }
 float cloudShade(vec3 wp){
   return (1.0 - groundLit(wp)) * uCloudShadow;
@@ -164,7 +183,7 @@ vec3 applyFog(vec3 col, vec3 wp){
   float dist = length(d);
   vec3 dir = d / max(dist, 1e-4);
   // aerial perspective: layers get lighter + bluer as they recede
-  float fd = max(dist - 50.0, 0.0);
+  float fd = max(dist - 110.0, 0.0);
   float aer = 1.0 - exp(-fd * uAerialDensity);
   col = mix(col, uAerial, aer * 0.55);
   // height fog: denser near the sea

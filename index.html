@@ -15,10 +15,17 @@
     padding: 6px 10px; cursor: pointer; backdrop-filter: blur(4px);
     text-transform: uppercase;
   }
+  #end {
+    position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+    font: italic 300 clamp(28px, 6vw, 64px)/1 Georgia, 'Times New Roman', serif; letter-spacing: .4em;
+    color: rgba(238, 244, 190, .85); text-shadow: 0 0 30px rgba(200, 230, 120, .35);
+    opacity: 0; transition: opacity .3s;
+  }
   #quality:hover { color: #fffaf0; background: rgba(40,60,70,.3); }
 </style>
 </head>
 <body>
+<div id="end">wind</div>
 <button id="quality" title="Quality (Q)">high</button>
 <script type="module" src="/src/main.ts"></script>
 </body>
