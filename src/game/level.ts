@@ -8,8 +8,8 @@ type CrocState = 'lurk' | 'hunt' | 'bite' | 'dive';
 export type Croc = { home: THREE.Vector2; pos: THREE.Vector2; yaw: number; state: CrocState; t: number; sink: number; s: number };
 export type Firefly = { pos: THREE.Vector3; vel: THREE.Vector3; got: boolean; t: number; seed: number };
 export type Snag = { x: number; z: number; r: number };
-type Gust = { pos: THREE.Vector2; vel: THREE.Vector2; strength: number; radius: number };
-export type GameEvent = 'plug' | 'mist' | 'tiger' | 'home' | 'hit' | 'croc' | 'firefly' | 'respawn' | 'pounce' | 'crocDive' | 'checkpoint';
+type Gust = { pos: THREE.Vector2; vel: THREE.Vector2; strength: number; radius: number; held: boolean; speed: number };
+export type GameEvent = 'plug' | 'mist' | 'tiger' | 'home' | 'hit' | 'croc' | 'firefly' | 'respawn' | 'pounce' | 'crocDive' | 'checkpoint' | 'scatter';
 
 const MAX_HULL = 3;
 
@@ -191,27 +191,33 @@ export class Level {
     this.route.tangent(this.s, this.tan);
 
     if (this.started && !this.ending) {
-      // the wind: pushes away from the cursor when held, and along the sweep when moving
-      const dx = b.x - gust.pos.x, dz = b.y - gust.pos.y;
-      const d = Math.hypot(dx, dz);
-      const reach = gust.radius + 4.5;
-      if (gust.strength > 0.05 && d < reach) {
-        const fall = 1 - THREE.MathUtils.smoothstep(d, reach * 0.35, reach);
-        const radial = d > 0.01 ? new THREE.Vector2(dx / d, dz / d) : new THREE.Vector2();
-        const sp = gust.vel.length();
-        const sweep = sp > 0.3 ? gust.vel.clone().multiplyScalar(Math.min(sp / 6, 1) / sp) : new THREE.Vector2();
-        const dir = radial.multiplyScalar(0.9).add(sweep.multiplyScalar(0.8));
-        v.addScaledVector(dir, gust.strength * fall * 6.5 * dt);
+      // point to sail: while the button is held, the wind carries the boat toward the cursor
+      if (gust.held) {
+        const dx = gust.pos.x - b.x, dz = gust.pos.y - b.y, d = Math.hypot(dx, dz);
+        if (d > 0.8) {
+          const want = Math.min(1.2 + d * 0.35, 4.0);
+          const k = 1 - Math.exp(-dt * 1.4);
+          v.x += ((dx / d) * want - v.x) * k;
+          v.y += ((dz / d) * want - v.y) * k;
+        }
       }
-      // a gentle current toward open water, and the boatman's light poling
-      v.x += this.tan.x * 0.32 * dt; v.y += this.tan.z * 0.32 * dt;
+      // a gentle current toward open water
+      v.x += this.tan.x * 0.3 * dt; v.y += this.tan.z * 0.3 * dt;
+      // the boatman fends off the banks with his pole: a soft push away from land close ahead/abeam
+      const fx0 = Math.sin(this.heading), fz0 = Math.cos(this.heading);
+      for (const [ox, oz] of [[fx0 * 4, fz0 * 4], [fz0 * 2.4, -fx0 * 2.4], [-fz0 * 2.4, fx0 * 2.4], [fx0 * 2.5 + fz0 * 1.8, fz0 * 2.5 - fx0 * 1.8], [fx0 * 2.5 - fz0 * 1.8, fz0 * 2.5 + fx0 * 1.8]]) {
+        if (this.heightAt(b.x + ox, b.y + oz) > -0.05) {
+          const l = Math.hypot(ox, oz);
+          v.x -= (ox / l) * 2.6 * dt; v.y -= (oz / l) * 2.6 * dt;
+        }
+      }
     }
     if (this.ending) { v.x += (this.tan.x * 1.6 - v.x) * dt; v.y += (this.tan.z * 1.6 - v.y) * dt; }
     // drag: duckweed is thick; clear water is quick
     const weedy = !this.done.plug && Math.hypot(b.x - SPOTS.plug.x, b.y - SPOTS.plug.z) < SPOTS.plug.r * 1.6 ? 1.8 : 0.55;
     v.multiplyScalar(Math.exp(-dt * weedy));
     const sp = v.length();
-    if (sp > 4.2) v.multiplyScalar(4.2 / sp);
+    if (sp > 4.0) v.multiplyScalar(4.0 / sp);
     b.addScaledVector(v, dt);
     if (sp > 0.15) {
       const want = Math.atan2(v.x, v.y);
@@ -225,7 +231,7 @@ export class Level {
     const probes: [number, number][] = [[0, 0], [fx * 2.6, fz * 2.6], [-fx * 2.6, -fz * 2.6], [fz * 1.0, -fx * 1.0], [-fz * 1.0, fx * 1.0]];
     for (const [ox, oz] of probes) {
       const px = b.x + ox, pz = b.y + oz;
-      if (this.depthAt(px, pz) < 0.35) {
+      if (this.heightAt(px, pz) > 0.02) { // only land you can actually see
         // normal toward deeper water
         const e = 0.6;
         const nx = this.depthAt(px + e, pz) - this.depthAt(px - e, pz);
@@ -237,7 +243,7 @@ export class Level {
     for (const sn of this.snags) {
       for (const [ox, oz] of probes) {
         const dx = b.x + ox - sn.x, dz = b.y + oz - sn.z, d = Math.hypot(dx, dz);
-        if (d < sn.r) this.bump(dx / (d || 1), dz / (d || 1), sn.r - d);
+        if (d < sn.r * 0.8) this.bump(dx / (d || 1), dz / (d || 1), sn.r * 0.8 - d);
       }
     }
     if (!this.done.plug) {
@@ -253,7 +259,7 @@ export class Level {
     const vn = v.x * nx + v.y * nz;
     if (vn < 0) {
       v.x -= 1.4 * vn * nx; v.y -= 1.4 * vn * nz;
-      if (-vn > 2.0) this.damage(1);
+      if (-vn > 2.6) this.damage(1);
       else v.multiplyScalar(0.92);
     }
   }
@@ -274,7 +280,8 @@ export class Level {
       const toBoat = new THREE.Vector2(this.boat.x - c.pos.x, this.boat.y - c.pos.y);
       const db = toBoat.length();
       const gd = Math.hypot(gust.pos.x - c.pos.x, gust.pos.y - c.pos.y);
-      const blasted = gust.strength > 0.9 && gd < gust.radius + 2.5;
+      // a quick swipe of wind across it (or a held blast) drives it under
+      const blasted = gd < gust.radius + 3 && (gust.speed > 6 || (gust.held && gust.strength > 0.9));
       const face = (dx: number, dz: number, k: number) => {
         const want = Math.atan2(dx, dz);
         let diff = want - c.yaw; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -366,7 +373,7 @@ export class Level {
     const active = this.tiger === 'stalk' || this.tiger === 'crouch';
     if (active && gNear && this.rustleCooldown <= 0) {
       this.rustle += dt * gust.strength * 1.3;
-      if (this.rustle >= 1) { this.tiger = 'distracted'; this.tigerT = 0; this.rustle = 0; this.rustleCooldown = 8; }
+      if (this.rustle >= 1) { this.tiger = 'distracted'; this.tigerT = 0; this.rustle = 0; this.rustleCooldown = 8; this.events.push('scatter'); }
     } else this.rustle = Math.max(0, this.rustle - dt * 0.4);
 
     switch (this.tiger) {
@@ -458,7 +465,7 @@ export class Level {
     if (!this.started || this.ending) return null;
     if (this.respawnT > 0) return { text: 'The lantern goes out... the boatman tries again.' };
     const hunting = this.crocs.find((c) => c.state === 'hunt');
-    if (hunting) return { text: 'A crocodile! Hold a strong gust right on it to drive it under.', ring: { x: hunting.pos.x, z: hunting.pos.y, r: 3, progress: 0 } };
+    if (hunting) return { text: 'A crocodile! Swipe the wind across it to drive it under.', ring: { x: hunting.pos.x, z: hunting.pos.y, r: 3, progress: 0 } };
     if (this.tiger === 'crouch') return { text: 'It\'s going to pounce! Get away from the bank — or rustle the far tree.', ring: { x: SPOTS.rustle.x, z: SPOTS.rustle.z, r: 6.5, y: 9.5, progress: this.rustle } };
     if (this.tiger === 'stalk' || this.tiger === 'retreat')
       return { text: 'The tiger stalks the bank. Keep the boat to the far side; rustle the tree across the water to distract it.',
@@ -470,7 +477,7 @@ export class Level {
     if (!this.done.mist && this.s > this.sMist - 30)
       return { text: 'Mist hides the banks. Blow it away before you sail into it.', ring: { x: M.x, z: M.z, r: M.r * 0.75, progress: 1 - this.mist } };
     if (this.hull === 1) return { text: 'One flame left. Careful.' };
-    if (this.time < 14) return { text: 'Hold the mouse button just behind the boat to blow it forward. Don\'t hit the banks.' };
+    if (this.time < 14) return { text: 'Hold the mouse button where you want the boat to go. The wind will carry it there.' };
     return null;
   }
 }

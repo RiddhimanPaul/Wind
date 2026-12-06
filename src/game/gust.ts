@@ -10,6 +10,10 @@ export class Gust {
   readonly vel = new THREE.Vector2();
   strength = 0;
   holding = false;
+  /** button held this frame (pointer or script) */
+  held = false;
+  /** cursor speed (m/s) */
+  speed = 0;
   private ndc = new THREE.Vector2();
   private hasPointer = false;
   private ray = new THREE.Raycaster();
@@ -54,6 +58,8 @@ export class Gust {
     this.vel.x += (vx - this.vel.x) * kv;
     this.vel.y += (vz - this.vel.y) * kv;
     const speed = this.vel.length();
+    this.held = hold && active;
+    this.speed = speed;
     const moving = THREE.MathUtils.smoothstep(speed, 0.6, 7);
     const target = !active ? 0 : hold ? 1.5 : 0.75 * moving;
     this.strength += (target - this.strength) * (1 - Math.exp(-dt * (target > this.strength ? 6 : 3)));

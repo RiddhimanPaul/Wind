@@ -17,6 +17,7 @@ import { createTiger } from './game/tiger';
 import { createMistBank } from './world/atmosphere';
 import { Ambience } from './audio';
 import { createCrocs, createSnags, createFireflies } from './game/creatures';
+import { createBirds } from './game/birds';
 import { UI } from './game/ui';
 import { createMarkers, createWindStreaks } from './game/markers';
 import { createTerrain } from './world/terrain';
@@ -182,6 +183,11 @@ const snags = createSnags(shared, level.snags);
 scene.add(snags.mesh);
 const fireflies = createFireflies(level.fireflies.length);
 scene.add(fireflies.group);
+// birds in the far-side tree: they burst out when it's shaken
+const birds = createBirds(shared);
+scene.add(birds.mesh);
+let trickleT = 0;
+const CROWN_Y = 9.5;
 const mistBank = createMistBank(shared, SPOTS.mistBank.x, SPOTS.mistBank.z, SPOTS.mistBank.r);
 scene.add(mistBank.group);
 const audio = new Ambience();
@@ -225,10 +231,10 @@ if (params.has('autoplay')) {
     const b = level.boat;
     const wob = (r: number) => [Math.sin(t * 2.1) * r, Math.cos(t * 1.7) * r] as const;
     const hunting = level.crocs.find((c) => c.state === 'hunt' && Math.hypot(c.pos.x - b.x, c.pos.y - b.y) < 9);
-    if (hunting) return [hunting.pos.x, hunting.pos.y, true];
-    if (!level.done.plug && level.s > level.sPlug - 22) { const [x, z] = wob(4); return [SPOTS.plug.x + x, SPOTS.plug.z + z, true]; }
-    if (!level.done.mist && level.s > level.sMist - 26) { const [x, z] = wob(7); return [SPOTS.mistBank.x + x, SPOTS.mistBank.z + z, true]; }
-    if (!params.has('ignoretiger') && (level.tiger === 'stalk' || level.tiger === 'crouch') && level.rustleCooldown <= 0 && (t % 4) < 1.6) { const [x, z] = wob(2); return [SPOTS.rustle.x + x, SPOTS.rustle.z + z, true]; }
+    if (hunting) return [hunting.pos.x + Math.sin(t * 9) * 4, hunting.pos.y + Math.cos(t * 9) * 1.5, false];
+    if (!level.done.plug && level.s > level.sPlug - 22) { return [SPOTS.plug.x + Math.sin(t * 6) * 5, SPOTS.plug.z + Math.cos(t * 5) * 3, false]; }
+    if (!level.done.mist && level.s > level.sMist - 26) { return [SPOTS.mistBank.x + Math.sin(t * 6) * 8, SPOTS.mistBank.z + Math.cos(t * 5) * 6, false]; }
+    if (!params.has('ignoretiger') && (level.tiger === 'stalk' || level.tiger === 'crouch') && level.rustleCooldown <= 0 && (t % 4) < 1.6) { return [SPOTS.rustle.x + Math.sin(t * 7) * 3, SPOTS.rustle.z + Math.cos(t * 6) * 2, false]; }
     // push: stand behind the boat, opposite to a point further along the route
     route.point(Math.min(level.s + 7, route.length), tmp);
     // look ahead: sidestep any snag near the line to the next waypoint
@@ -238,11 +244,11 @@ if (params.has('autoplay')) {
       const cx = b.x + lx * t - sn.x, cz = b.y + lz * t - sn.z, cd = Math.hypot(cx, cz);
       if (cd < sn.r + 2.4) { tmp.x += (cx / (cd || 1)) * (sn.r + 2.8 - cd); tmp.z += (cz / (cd || 1)) * (sn.r + 2.8 - cd); }
     }
-    const dx = tmp.x - b.x, dz = tmp.z - b.y, d = Math.hypot(dx, dz) || 1;
-    return [b.x - (dx / d) * 2.4, b.y - (dz / d) * 2.4, true];
+    return [tmp.x, tmp.z, true]; // point where to go
   };
 }
 (window as unknown as { __level: Level }).__level = level;
+if (params.has('birds')) window.setTimeout(() => level.events.push('scatter'), 0);
 (window as unknown as { __stepOnly: (dt: number, t: number) => void }).__stepOnly = (dt, t) => { gust.update(dt, t, camera, focus2); placeCamera(dt); updateLevel(dt, t); };
 
 const bow = new THREE.Vector2(), stern = new THREE.Vector2();
@@ -288,6 +294,14 @@ function updateLevel(dt: number, t: number) {
   lu.uRustle.value = tigerActive ? 0.2 + level.rustleNow * 1.6 : 0;
   lu.uLeafHint.value = tigerActive && level.rustleCooldown <= 0 ? 1 : 0;
   crocs.update(level.crocs);
+  // a few birds startle out while the tree is being shaken
+  trickleT -= dt;
+  if (level.rustleNow > 0.3 && trickleT <= 0) {
+    trickleT = 0.35;
+    birds.burst(SPOTS.rustle.x, CROWN_Y, SPOTS.rustle.z, 5, 2, new THREE.Vector2(-0.3, 0.9).normalize());
+    audio.flutter(3);
+  }
+  birds.update(dt);
   trail.setWakes(level.crocs.slice(0, 4).map((c) => new THREE.Vector4(c.pos.x, c.pos.y, c.yaw, c.state === 'hunt' ? 1 : c.state === 'lurk' ? 0.15 : 0)));
   // canopy cut-away centred on the boat's spot on screen
   {
@@ -323,6 +337,13 @@ function updateLevel(dt: number, t: number) {
     if (ev === 'crocDive') audio.splash(0.6);
     if (ev === 'pounce') audio.growl();
     if (ev === 'firefly') audio.ding();
+    if (ev === 'scatter') {
+      // the whole flock explodes out of the canopy, away from the tiger
+      // they wheel out over the channel toward the viewer (rising toward the camera)
+      const away = new THREE.Vector2(-0.45, 0.9).normalize();
+      birds.burst(SPOTS.rustle.x, CROWN_Y, SPOTS.rustle.z, 5, 36, away);
+      audio.flutter(26);
+    }
   }
   level.events.length = 0;
   const obj = level.objective();

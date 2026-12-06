@@ -84,14 +84,14 @@ export class UI {
       <div class="success" aria-live="polite"></div>
       <div class="hud"><div class="flames"><span class="flame"></span><span class="flame"></span><span class="flame"></span></div><div class="ff">✦ <b>0</b> / ${totalFireflies}</div></div>
       <div class="summary"><div class="card"><h2>home</h2><div class="rows"></div><button type="button">Sail again</button></div></div>
-      <div class="hint">Move the mouse to blow &nbsp;·&nbsp; Hold the button for a strong gust</div>
+      <div class="hint">Hold the button to sail toward the cursor &nbsp;·&nbsp; Swipe to gust</div>
       <div class="intro${showIntro ? '' : ' gone'}">
         <div class="card">
           <h1>wind</h1>
           <p>Dawn in the Sundarbans. A boatman is trying to get home through the mangroves before the light fails.</p>
           <p>His only sail is you.</p>
           <p class="you">You are the wind. Carry him home.</p>
-          <div class="controls">Hold the mouse button behind the boat to blow it along<br>Sweep the mouse to steer &nbsp;·&nbsp; Don't hit the banks<br>Strong gusts scare off crocodiles &nbsp;·&nbsp; Blow fireflies into his lantern</div>
+          <div class="controls">Hold the mouse button where you want the boat to go<br>Swipe across crocodiles to scare them off<br>Shake the trees to distract the tiger &nbsp;·&nbsp; Sweep fireflies into his lantern</div>
           <button type="button">Begin</button>
         </div>
       </div>`;

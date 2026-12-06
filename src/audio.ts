@@ -133,6 +133,14 @@ export class Ambience {
     o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.4);
     this.burst(0.15, 'bandpass', 900, 0.25, 2, 8);
   }
+  /** a flurry of wingbeats */
+  flutter(n = 12) {
+    const ctx = this.ctx; if (!ctx) return;
+    for (let i = 0; i < n; i++) {
+      const at = Math.random() * 0.9;
+      window.setTimeout(() => this.burst(0.06 + Math.random() * 0.05, 'bandpass', 1800 + Math.random() * 1800, 0.12, 1.2, 9), at * 1000);
+    }
+  }
   splash(k = 1) { this.burst(0.7, 'bandpass', 1400, 0.45 * k, 0.6, 5); this.burst(0.4, 'lowpass', 300, 0.3 * k, 0.7, 6); }
   growl() {
     const ctx = this.ctx; if (!ctx) return;
