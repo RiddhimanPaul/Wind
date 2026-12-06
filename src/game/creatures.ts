@@ -127,22 +127,37 @@ export function createSnags(shared: Shared, snags: Snag[]) {
     arc.rotateY(rnd() * Math.PI); arc.translate(s.x, -0.05, s.z);
     parts.push(arc.toNonIndexed());
   }
+  // foam collar ring on the water around each snag (tagged with y just above the surface)
+  for (const s of snags) {
+    const ring = new THREE.RingGeometry(s.r * 0.55, s.r * 0.95, 18, 1);
+    ring.rotateX(-Math.PI / 2); ring.translate(s.x, 0.03, s.z);
+    parts.push(ring.toNonIndexed());
+  }
   for (const p of parts) p.deleteAttribute('uv');
   const geo = mergeGeometries(parts, false)!;
   geo.computeVertexNormals();
   const mat = new THREE.ShaderMaterial({
-    uniforms: { ...shared, uWood: { value: new THREE.Color('#3a3324') }, uTip: { value: new THREE.Color('#8a7a52') } },
+    uniforms: { ...shared, uWood: { value: new THREE.Color('#6e6248') }, uTip: { value: new THREE.Color('#e2d4a8') }, uFoam: { value: new THREE.Color('#eef2d8') } },
     vertexShader: /* glsl */ `varying vec3 vWorld; varying vec3 vN;
       void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; vN = normalize(normal); gl_Position = projectionMatrix * viewMatrix * wp; }`,
     fragmentShader: /* glsl */ `
       ${COMMON_GLSL}
-      uniform vec3 uWood, uTip;
+      uniform vec3 uWood, uTip, uFoam;
       varying vec3 vWorld; varying vec3 vN;
       void main(){
         if (vWorld.y < -0.02) discard;
         float lit = groundLit(vWorld);
-        vec3 base = mix(uWood, uTip, smoothstep(0.2, 1.1, vWorld.y));
-        vec3 col = base * toonLight(dot(normalize(vN), uSunDir) * 1.2 + 0.25, 1.0 - lit);
+        vec3 col;
+        if (vWorld.y < 0.06) {
+          // the foam collar: broken, cut-paper ring
+          float br = gnoise(vWorld.xz * 2.2 + uTime * 0.2);
+          if (br < -0.15) discard;
+          col = uFoam * (0.6 + lit * 0.5);
+        } else {
+          vec3 base = mix(uWood, uTip, smoothstep(0.1, 0.9, vWorld.y));
+          col = base * toonLight(dot(normalize(vN), uSunDir) * 1.2 + 0.25, 1.0 - lit);
+          col = max(col, base * 0.45); // stays readable in shade
+        }
         col = applyFog(col, vWorld);
         gl_FragColor = vec4(col, 1.0);
       }`,

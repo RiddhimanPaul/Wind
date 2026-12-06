@@ -183,3 +183,41 @@ export function createWindStreaks() {
     },
   };
 }
+
+/** A burst of white foam rings where the boat takes a hit, so you see exactly what got you. */
+export function createImpacts() {
+  const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const make = () => new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: { uK: { value: 1 } },
+    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `uniform float uK; varying vec2 vUv;
+      void main(){
+        float r = length(vUv);
+        float w = mix(0.22, 0.05, uK);
+        float ring = 1.0 - smoothstep(w * 0.6, w, abs(r - mix(0.25, 0.95, uK)));
+        float a = ring * (1.0 - uK);
+        gl_FragColor = vec4(vec3(1.0, 0.98, 0.9) * a * 1.4, 1.0);
+      }`,
+    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  const rings = [make(), make(), make()];
+  const group = new THREE.Group();
+  const life = [1, 1, 1];
+  for (const r of rings) { r.renderOrder = 102; r.frustumCulled = false; r.visible = false; group.add(r); }
+  return {
+    group,
+    hit(x: number, z: number) {
+      rings.forEach((r, i) => { r.position.set(x, 0.3, z); life[i] = -i * 0.12; r.visible = true; });
+    },
+    update(dt: number) {
+      rings.forEach((r, i) => {
+        life[i] += dt / 0.9;
+        const k = Math.max(0, Math.min(1, life[i]));
+        (r.material as THREE.ShaderMaterial).uniforms.uK.value = k;
+        r.scale.setScalar(2.2 + i * 0.8);
+        r.visible = life[i] < 1;
+        if (life[i] < 0) (r.material as THREE.ShaderMaterial).uniforms.uK.value = 1;
+      });
+    },
+  };
+}

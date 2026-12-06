@@ -19,7 +19,7 @@ import { Ambience } from './audio';
 import { createCrocs, createSnags, createFireflies } from './game/creatures';
 import { createBirds } from './game/birds';
 import { UI } from './game/ui';
-import { createMarkers, createWindStreaks } from './game/markers';
+import { createMarkers, createWindStreaks, createImpacts } from './game/markers';
 import { createTerrain } from './world/terrain';
 import { createGrass } from './world/grass';
 import { createWater } from './world/water';
@@ -198,6 +198,9 @@ const markers = createMarkers();
 scene.add(markers.group);
 const streaks = createWindStreaks();
 scene.add(streaks.group);
+const impacts = createImpacts();
+scene.add(impacts.group);
+let lastHitN = 0;
 const SUCCESS: Partial<Record<GameEvent, string>> = {
   plug: 'The channel is open.', mist: 'The banks emerge from the mist.',
   tiger: 'Past the tiger.', home: 'Open water. Home at last.', checkpoint: '',
@@ -248,6 +251,8 @@ if (params.has('autoplay')) {
   };
 }
 (window as unknown as { __level: Level }).__level = level;
+(window as unknown as { __heightAt: typeof heightAt; __gust: Gust }).__heightAt = heightAt;
+(window as unknown as { __gust: Gust }).__gust = gust;
 if (params.has('birds')) window.setTimeout(() => level.events.push('scatter'), 0);
 (window as unknown as { __stepOnly: (dt: number, t: number) => void }).__stepOnly = (dt, t) => { gust.update(dt, t, camera, focus2); placeCamera(dt); updateLevel(dt, t); };
 
@@ -302,6 +307,8 @@ function updateLevel(dt: number, t: number) {
     audio.flutter(3);
   }
   birds.update(dt);
+  if (level.lastHit.n !== lastHitN) { lastHitN = level.lastHit.n; impacts.hit(level.lastHit.x, level.lastHit.z); }
+  impacts.update(dt);
   trail.setWakes(level.crocs.slice(0, 4).map((c) => new THREE.Vector4(c.pos.x, c.pos.y, c.yaw, c.state === 'hunt' ? 1 : c.state === 'lurk' ? 0.15 : 0)));
   // canopy cut-away centred on the boat's spot on screen
   {

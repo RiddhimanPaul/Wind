@@ -237,34 +237,40 @@ export class Level {
         const nx = this.depthAt(px + e, pz) - this.depthAt(px - e, pz);
         const nz = this.depthAt(px, pz + e) - this.depthAt(px, pz - e);
         const nl = Math.hypot(nx, nz) || 1;
-        this.bump(nx / nl, nz / nl, 0.08);
+        this.bump(nx / nl, nz / nl, 0.08, 'bank', px, pz);
       }
     }
     for (const sn of this.snags) {
       for (const [ox, oz] of probes) {
         const dx = b.x + ox - sn.x, dz = b.y + oz - sn.z, d = Math.hypot(dx, dz);
-        if (d < sn.r * 0.8) this.bump(dx / (d || 1), dz / (d || 1), sn.r * 0.8 - d);
+        if (d < sn.r * 0.8) this.bump(dx / (d || 1), dz / (d || 1), sn.r * 0.8 - d, 'snag', b.x + ox, b.y + oz);
       }
     }
     if (!this.done.plug) {
       const dx = b.x - SPOTS.plug.x, dz = b.y - SPOTS.plug.z, d = Math.hypot(dx, dz);
       const wall = SPOTS.plug.r * 0.85;
-      if (d < wall) { b.x += (dx / d) * (wall - d); b.y += (dz / d) * (wall - d); const vn = v.x * dx / d + v.y * dz / d; if (vn < 0) { v.x -= vn * dx / d; v.y -= vn * dz / d; } }
+      if (d < wall) { b.x += (dx / d) * (wall - d); b.y += (dz / d) * (wall - d); const vn = v.x * dx / d + v.y * dz / d; if (vn < 0) { this.contacts.push({ cause: 'plug', x: b.x, z: b.y, speed: -vn, t: this.time }); v.x -= vn * dx / d; v.y -= vn * dz / d; } }
     }
   }
 
-  private bump(nx: number, nz: number, push: number) {
+  /** every contact, for debugging and impact effects */
+  contacts: { cause: string; x: number; z: number; speed: number; t: number }[] = [];
+  private bump(nx: number, nz: number, push: number, cause = 'bank', cx = 0, cz = 0) {
     const v = this.vel;
     this.boat.x += nx * push; this.boat.y += nz * push;
     const vn = v.x * nx + v.y * nz;
     if (vn < 0) {
       v.x -= 1.4 * vn * nx; v.y -= 1.4 * vn * nz;
-      if (-vn > 2.6) this.damage(1);
+      this.contacts.push({ cause, x: cx, z: cz, speed: -vn, t: this.time });
+      if (-vn > 2.6) this.damage(1, { x: cx, z: cz });
       else v.multiplyScalar(0.92);
     }
   }
 
-  damage(n: number) {
+  /** last damaging impact (for the splash effect) */
+  lastHit = { x: 0, z: 0, n: 0 };
+  damage(n: number, at?: { x: number; z: number }) {
+    if (this.invuln <= 0 && !this.ending && this.respawnT <= 0) { this.lastHit.x = at?.x ?? this.boat.x; this.lastHit.z = at?.z ?? this.boat.y; this.lastHit.n++; }
     if (this.invuln > 0 || this.ending || this.respawnT > 0) return;
     this.hull = Math.max(0, this.hull - n);
     this.invuln = 1.4;
@@ -291,15 +297,17 @@ export class Level {
         case 'lurk':
           c.sink += (0 - c.sink) * Math.min(1, dt * 2);
           face(toBoat.x, toBoat.y, 0.8);
-          if (this.started && db < 15) { c.state = 'hunt'; c.t = 0; }
+          // only hunts once fully surfaced, so it is always visible when it comes for you
+          if (this.started && db < 15 && c.sink < 0.1) { c.state = 'hunt'; c.t = 0; }
           break;
         case 'hunt': {
+          c.sink += (0 - c.sink) * Math.min(1, dt * 6);
           face(toBoat.x, toBoat.y, 2.5);
           const sp = 2.3 + Math.min(c.t * 0.2, 1.2);
           c.pos.x += Math.sin(c.yaw) * sp * dt; c.pos.y += Math.cos(c.yaw) * sp * dt;
           if (this.depthAt(c.pos.x, c.pos.y) < 0.4) { c.pos.x -= Math.sin(c.yaw) * sp * dt; c.pos.y -= Math.cos(c.yaw) * sp * dt; }
           if (blasted) { c.state = 'dive'; c.t = 0; this.events.push('crocDive'); }
-          else if (db < 2.6) { c.state = 'bite'; c.t = 0; this.damage(1); this.events.push('croc'); }
+          else if (db < 2.6 && c.sink < 0.1) { c.state = 'bite'; c.t = 0; this.contacts.push({ cause: 'croc sink=' + c.sink.toFixed(2), x: c.pos.x, z: c.pos.y, speed: 9, t: this.time }); this.damage(1, { x: c.pos.x, z: c.pos.y }); this.events.push('croc'); }
           else if (db > 24) { c.state = 'dive'; c.t = 0; }
           break;
         }
