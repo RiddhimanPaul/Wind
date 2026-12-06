@@ -15,6 +15,22 @@ const CSS = `
   color: #f4f7b4; text-shadow: 0 0 30px rgba(190,230,90,.45), 0 1px 3px rgba(0,0,0,.6);
   opacity: 0; transition: opacity 1s ease; white-space: nowrap; }
 #ui .success.show { opacity: 1; }
+#ui .hud { position: absolute; top: 16px; right: 20px; display: flex; gap: 18px; align-items: center;
+  font: 15px Georgia, serif; color: #eef2c4; text-shadow: 0 1px 3px rgba(0,0,0,.7); opacity: 0; transition: opacity .8s; }
+#ui .hud.show { opacity: 1; }
+#ui .flames { display: flex; gap: 6px; }
+#ui .flame { width: 10px; height: 15px; border-radius: 50% 50% 45% 45% / 65% 65% 35% 35%;
+  background: radial-gradient(circle at 50% 70%, #fff3b0, #ffb33a 55%, #e8622a 90%); box-shadow: 0 0 12px rgba(255,190,80,.7); transition: all .4s; }
+#ui .flame.out { background: rgba(238,242,196,.12); box-shadow: none; transform: scale(.8); }
+#ui .ff { letter-spacing: .06em; }
+#ui .ff b { color: #f4ff9a; font-weight: normal; text-shadow: 0 0 10px rgba(240,255,150,.8); }
+#ui .summary { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; transition: opacity 2s; }
+#ui .summary.show { opacity: 1; pointer-events: auto; }
+#ui .summary .card { text-align: center; padding: 26px 40px; background: radial-gradient(ellipse, rgba(2,14,14,.72), rgba(2,14,14,0) 72%); }
+#ui .summary h2 { margin: 0 0 18px; font-weight: 300; font-style: italic; font-size: clamp(34px, 6vw, 60px); letter-spacing: .3em; padding-left: .3em; color: #eef4b8; }
+#ui .summary .row { font-size: 18px; margin: 6px 0; color: #dfe6bf; }
+#ui .summary .row b { color: #f4ff9a; font-weight: normal; }
+#ui .summary button { margin-top: 22px; cursor: pointer; font: italic 19px Georgia, serif; color: #0b1a16; background: #e4ec8e; border: 0; border-radius: 999px; padding: 10px 30px; }
 #ui .pips { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px;
   opacity: 0; transition: opacity .8s; }
 #ui .pips.show { opacity: .9; }
@@ -53,7 +69,10 @@ export class UI {
   private capText = '';
   private succTimer = 0;
 
-  constructor(onBegin: () => void, showIntro: boolean) {
+  private hud!: HTMLDivElement;
+  private sum!: HTMLDivElement;
+
+  constructor(onBegin: () => void, showIntro: boolean, private totalFireflies = 10) {
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
@@ -63,14 +82,16 @@ export class UI {
       <div class="caption" aria-live="polite"></div>
       <div class="pips"><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
       <div class="success" aria-live="polite"></div>
+      <div class="hud"><div class="flames"><span class="flame"></span><span class="flame"></span><span class="flame"></span></div><div class="ff">✦ <b>0</b> / ${totalFireflies}</div></div>
+      <div class="summary"><div class="card"><h2>home</h2><div class="rows"></div><button type="button">Sail again</button></div></div>
       <div class="hint">Move the mouse to blow &nbsp;·&nbsp; Hold the button for a strong gust</div>
       <div class="intro${showIntro ? '' : ' gone'}">
         <div class="card">
           <h1>wind</h1>
-          <p>Dawn in the Sundarbans. A boatman is trying to find his way home through the mangroves.</p>
-          <p>Duckweed, mist and a tiger stand in his way.</p>
-          <p class="you">You are the wind. Clear his path.</p>
-          <div class="controls">Move the mouse to blow<br>Hold the button for a strong gust<br>Blow at whatever glows</div>
+          <p>Dawn in the Sundarbans. A boatman is trying to get home through the mangroves before the light fails.</p>
+          <p>His only sail is you.</p>
+          <p class="you">You are the wind. Carry him home.</p>
+          <div class="controls">Hold the mouse button behind the boat to blow it along<br>Sweep the mouse to steer &nbsp;·&nbsp; Don't hit the banks<br>Strong gusts scare off crocodiles &nbsp;·&nbsp; Blow fireflies into his lantern</div>
           <button type="button">Begin</button>
         </div>
       </div>`;
@@ -80,6 +101,8 @@ export class UI {
     this.pips = this.root.querySelector('.pips')!;
     this.hint = this.root.querySelector('.hint')!;
     this.intro = this.root.querySelector('.intro')!;
+    this.hud = this.root.querySelector('.hud')!;
+    this.sum = this.root.querySelector('.summary')!;
     this.intro.querySelector('button')!.addEventListener('click', (e) => {
       e.stopPropagation();
       this.intro.classList.add('gone');
@@ -107,6 +130,23 @@ export class UI {
       p.classList.toggle('done', done[i]);
       p.classList.toggle('now', i === current && !done[i]);
     });
+  }
+
+  status(hull: number, fireflies: number, show: boolean) {
+    this.hud.classList.toggle('show', show);
+    this.hud.querySelectorAll('.flame').forEach((f, i) => f.classList.toggle('out', i >= hull));
+    (this.hud.querySelector('.ff b') as HTMLElement).textContent = String(fireflies);
+  }
+
+  summary(r: { fireflies: number; total: number; time: number; flames: number; retries: number }, onReplay: () => void) {
+    const mm = Math.floor(r.time / 60), ss = Math.floor(r.time % 60).toString().padStart(2, '0');
+    const stars = '✦'.repeat(r.flames) + '·'.repeat(3 - r.flames);
+    this.sum.querySelector('.rows')!.innerHTML = `
+      <div class="row">Fireflies carried home &nbsp;<b>${r.fireflies} / ${r.total}</b></div>
+      <div class="row">Lantern &nbsp;<b>${stars}</b>${r.retries ? ` &nbsp;·&nbsp; ${r.retries} ${r.retries === 1 ? 'retry' : 'retries'}` : ''}</div>
+      <div class="row">Time &nbsp;<b>${mm}:${ss}</b></div>`;
+    this.sum.classList.add('show');
+    this.sum.querySelector('button')!.onclick = onReplay;
   }
 
   showHint(on: boolean) { this.hint.classList.toggle('show', on); }

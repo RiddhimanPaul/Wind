@@ -11,13 +11,14 @@ import { WindTrail } from './gfx/trail';
 import { Gust } from './game/gust';
 import { FishSchool } from './game/fish';
 import { Route } from './game/route';
-import { Level } from './game/level';
+import { Level, GameEvent } from './game/level';
 import { createBoat } from './game/boat';
 import { createTiger } from './game/tiger';
 import { createMistBank } from './world/atmosphere';
 import { Ambience } from './audio';
+import { createCrocs, createSnags, createFireflies } from './game/creatures';
 import { UI } from './game/ui';
-import { createMarkers } from './game/markers';
+import { createMarkers, createWindStreaks } from './game/markers';
 import { createTerrain } from './world/terrain';
 import { createGrass } from './world/grass';
 import { createWater } from './world/water';
@@ -84,7 +85,7 @@ const camPos = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 const focus2 = new THREE.Vector2(SPOTS.start.x, SPOTS.start.z);
 const CAM_PITCH = THREE.MathUtils.degToRad(58);
-const CAM_DIST = 42;
+const CAM_DIST = 46;
 const camParam = params.get('cam');
 const gust = new Gust(renderer.domElement);
 const LIMIT = 150;
@@ -104,32 +105,38 @@ function placeCamera(dt: number) {
     camTarget.set(v[3], v[4], v[5]);
     focus2.set(v[3], v[5]);
   } else {
-    // follow the boat, leaning toward whatever needs the wind right now
+    // follow the boat with a little look-ahead; frame whatever needs the wind
     if (!level.ending) {
-      const bp = level.boatPos(), bt = level.boatTangent();
-      let fx = bp.x + bt.x * 7, fz = bp.z + bt.z * 7;
+      const bp = level.boatPos(), rt = level.routeTangent();
+      let fx = bp.x + rt.x * 6 + level.vel.x * 0.8, fz = bp.z + rt.z * 6 + level.vel.y * 0.8;
       const obj = level.objective();
-      if (obj && !obj.onBoat) { fx = THREE.MathUtils.lerp(bp.x, obj.x, 0.5); fz = THREE.MathUtils.lerp(bp.z, obj.z, 0.5); }
-      if (obj?.id === 3) { // tiger: frame the boat, the tiger and the tree to rustle together
-        fx = (bp.x + level.tigerPos.x + obj.x) / 3; fz = (bp.z + level.tigerPos.z + obj.z) / 3 - 3;
+      let wantDist = CAM_DIST;
+      const stalking = level.tiger === 'stalk' || level.tiger === 'crouch' || level.tiger === 'distracted' || level.tiger === 'retreat';
+      if (stalking) {
+        fx = (bp.x * 2 + level.tigerPos.x + SPOTS.rustle.x) / 4; fz = (bp.z * 2 + level.tigerPos.z + SPOTS.rustle.z) / 4 - 2;
+        wantDist = 54;
+      } else if (obj?.ring) {
+        fx = THREE.MathUtils.lerp(fx, obj.ring.x, 0.45); fz = THREE.MathUtils.lerp(fz, obj.ring.z, 0.45);
       }
-      const wantDist = obj?.id === 3 ? 56 : CAM_DIST;
       camDist += (wantDist - camDist) * (1 - Math.exp(-dt * 0.8));
-      const k = 1 - Math.exp(-dt * 0.9);
+      const k = 1 - Math.exp(-dt * 1.4);
       focus2.x += (fx - focus2.x) * k;
       focus2.y += (fz - focus2.y) * k;
     }
     focus2.x = THREE.MathUtils.clamp(focus2.x, -LIMIT, LIMIT);
     focus2.y = THREE.MathUtils.clamp(focus2.y, -LIMIT * 1.3, LIMIT);
-    // smooth camera: eases toward its ideal spot so motion never jerks
     const ideal = new THREE.Vector3(focus2.x, Math.sin(CAM_PITCH) * camDist, focus2.y + Math.cos(CAM_PITCH) * camDist);
     if (camPos.lengthSq() === 0) camPos.copy(ideal);
     camPos.lerp(ideal, 1 - Math.exp(-dt * 3));
     camTarget.set(camPos.x, 0, camPos.z - Math.cos(CAM_PITCH) * camDist);
   }
   camera.position.copy(camPos);
+  // a short shake when the boat takes a hit
+  const sh = level.shake * 0.35;
+  camera.position.x += Math.sin(shakeT * 47) * sh; camera.position.z += Math.cos(shakeT * 39) * sh;
   camera.lookAt(camTarget);
 }
+let shakeT = 0;
 
 function setQuality(q: QualityLevel) {
   quality = q;
@@ -162,158 +169,192 @@ window.addEventListener('resize', () => {
 // fish under the duckweed: wander open water, scatter from the gust
 const fish = new FishSchool((x, z) => -heightAt(x, z));
 
-// ---- level: the boat, the four goals, the tiger and the ending ----
+// ---- level: sail the boatman home past weed, mist, snags, crocodiles and a tiger ----
 const route = new Route();
-const level = new Level(route);
+const level = new Level(route, heightAt);
 const boat = createBoat(shared);
 scene.add(boat.group);
 const tiger = createTiger(shared);
 scene.add(tiger.group);
+const crocs = createCrocs(shared, level.crocs.length);
+scene.add(crocs.group);
+const snags = createSnags(shared, level.snags);
+scene.add(snags.mesh);
+const fireflies = createFireflies(level.fireflies.length);
+scene.add(fireflies.group);
 const mistBank = createMistBank(shared, SPOTS.mistBank.x, SPOTS.mistBank.z, SPOTS.mistBank.r);
 scene.add(mistBank.group);
 const audio = new Ambience();
 renderer.domElement.addEventListener('pointerdown', () => audio.start());
-// guidance: intro card, captions, progress pips, world markers
 const skipIntro = params.has('at') || params.has('autoplay') || params.has('view') || params.has('demo') || params.has('cam');
-const ui = new UI(() => { level.started = true; audio.start(); hintT = 0; }, !skipIntro);
+const ui = new UI(() => { level.started = true; audio.start(); }, !skipIntro, level.fireflies.length);
 const markers = createMarkers();
 scene.add(markers.group);
-let hintT = -1; // seconds since start; the controls hint shows for a while
-let gustTime = 0;
-const SUCCESS: Record<string, string> = {
-  plug: 'The channel is clear.', mist: 'The way home is revealed.', winding: 'Through the bends.',
-  tiger: 'The tiger slips away into the trees.', home: 'Open water. Home at last.',
+const streaks = createWindStreaks();
+scene.add(streaks.group);
+const SUCCESS: Partial<Record<GameEvent, string>> = {
+  plug: 'The channel is open.', mist: 'The banks emerge from the mist.',
+  tiger: 'Past the tiger.', home: 'Open water. Home at last.', checkpoint: '',
 };
 window.addEventListener('keydown', (e) => { if (e.key === 'm' || e.key === 'M') audio.setMuted(!audio.muted); });
 const endEl = document.getElementById('end') as HTMLDivElement;
 
-// ?at=plug|mist|winding|tiger|end jumps straight to a goal (debug / screenshots)
+// ?at=plug|mist|tiger|end jumps to a checkpoint (debug / screenshots)
 const at = params.get('at');
 if (skipIntro) level.started = true;
 if (at) {
-  const jump: Record<string, number> = {
-    plug: level.sPlugStop - 2, mist: level.sMistStop - 2, winding: level.sWindA + 3, tiger: Math.max(level.sWindB + 0.5, level.sTigerStop - 3), end: level.sEnd - 1,
-  };
-  level.s = jump[at] ?? 0;
-  if (at !== 'plug') { level.done.plug = true; level.plugCleared = 1; }
-  if (at === 'winding' || at === 'tiger' || at === 'end') { level.done.mist = true; level.mist = 0; }
-  if (at === 'tiger' || at === 'end') level.done.winding = true;
+  const cp: Record<string, number> = { plug: 1, mist: 2, winding: 3, tiger: 3, end: 4 };
+  const i = cp[at] ?? 0;
+  level.checkpoint = i;
+  if (at === 'tiger') { const s = level.sTigerA - 8; const p = route.point(s); level.boat.set(p.x, p.z); level.s = s; }
+  else if (at === 'end') { const p = route.point(level.sEnd - 3); level.boat.set(p.x, p.z); level.s = level.sEnd - 3; }
+  else { const p = route.point(level.checkpoints[i]); level.boat.set(p.x, p.z); level.s = level.checkpoints[i]; }
+  if (i >= 2) { level.done.plug = true; level.plugCleared = 1; }
+  if (i >= 3) { level.done.mist = true; level.mist = 0; }
   if (at === 'end') { level.done.tiger = true; level.tiger = 'gone'; }
+  const t = route.tangent(level.s); level.heading = Math.atan2(t.x, t.z);
 }
 {
   const p = level.boatPos();
   focus2.set(p.x, p.z - 6);
 }
-// ?autoplay: a scripted "player" that goes after whatever the boat is waiting for
+// ?autoplay: a scripted player that actually sails (used for automated play-throughs)
 if (params.has('autoplay')) {
-  const tmp = new THREE.Vector3(), tan = new THREE.Vector3();
+  const tmp = new THREE.Vector3();
   gust.script = (t) => {
-    level.boatPos(tmp); level.boatTangent(tan);
+    const b = level.boat;
     const wob = (r: number) => [Math.sin(t * 2.1) * r, Math.cos(t * 1.7) * r] as const;
-    if (!level.done.plug && level.s >= level.sPlugStop - 3) { const [a, b] = wob(5); return [SPOTS.plug.x + a, SPOTS.plug.z + b, true]; }
-    if (!level.done.mist && level.s >= level.sMistStop - 3) { const [a, b] = wob(8); return [SPOTS.mistBank.x + a, SPOTS.mistBank.z + b, true]; }
-    if (level.tiger === 'watch') { const [a, b] = wob(2.5); return [SPOTS.rustle.x + a, SPOTS.rustle.z + b, true]; }
-    if (level.s > level.sWindA && level.s < level.sWindB) {
-      // blow on the boat
-      const [a, b] = wob(1.5);
-      return [tmp.x + a, tmp.z + b, true];
+    const hunting = level.crocs.find((c) => c.state === 'hunt' && Math.hypot(c.pos.x - b.x, c.pos.y - b.y) < 9);
+    if (hunting) return [hunting.pos.x, hunting.pos.y, true];
+    if (!level.done.plug && level.s > level.sPlug - 22) { const [x, z] = wob(4); return [SPOTS.plug.x + x, SPOTS.plug.z + z, true]; }
+    if (!level.done.mist && level.s > level.sMist - 26) { const [x, z] = wob(7); return [SPOTS.mistBank.x + x, SPOTS.mistBank.z + z, true]; }
+    if (!params.has('ignoretiger') && (level.tiger === 'stalk' || level.tiger === 'crouch') && level.rustleCooldown <= 0 && (t % 4) < 1.6) { const [x, z] = wob(2); return [SPOTS.rustle.x + x, SPOTS.rustle.z + z, true]; }
+    // push: stand behind the boat, opposite to a point further along the route
+    route.point(Math.min(level.s + 7, route.length), tmp);
+    // look ahead: sidestep any snag near the line to the next waypoint
+    for (const sn of level.snags) {
+      const lx = tmp.x - b.x, lz = tmp.z - b.y, ll = Math.hypot(lx, lz) || 1;
+      const t = THREE.MathUtils.clamp(((sn.x - b.x) * lx + (sn.z - b.y) * lz) / (ll * ll), 0, 1);
+      const cx = b.x + lx * t - sn.x, cz = b.y + lz * t - sn.z, cd = Math.hypot(cx, cz);
+      if (cd < sn.r + 2.4) { tmp.x += (cx / (cd || 1)) * (sn.r + 2.8 - cd); tmp.z += (cz / (cd || 1)) * (sn.r + 2.8 - cd); }
     }
-    return [tmp.x + 6, tmp.z - 4, false];
+    const dx = tmp.x - b.x, dz = tmp.z - b.y, d = Math.hypot(dx, dz) || 1;
+    return [b.x - (dx / d) * 2.4, b.y - (dz / d) * 2.4, true];
   };
 }
 (window as unknown as { __level: Level }).__level = level;
-// logic-only stepping for automated flow tests
 (window as unknown as { __stepOnly: (dt: number, t: number) => void }).__stepOnly = (dt, t) => { gust.update(dt, t, camera, focus2); placeCamera(dt); updateLevel(dt, t); };
 
 const bow = new THREE.Vector2(), stern = new THREE.Vector2();
 const bPos = new THREE.Vector3(), bTan = new THREE.Vector3();
 let camDist = CAM_DIST;
 const endFocus = new THREE.Vector2();
+let summaryShown = false;
 
 function updateLevel(dt: number, t: number) {
+  shakeT += dt;
   level.update(dt, gust);
   level.boatPos(bPos); level.boatTangent(bTan);
-  boat.pose(bPos, bTan, t, level.poling * Math.min(1, level.speed + 0.2), level.mood);
-  bow.set(bPos.x + bTan.x * 2.4, bPos.z + bTan.z * 2.4);
-  stern.set(bPos.x - bTan.x * 2.6, bPos.z - bTan.z * 2.6);
-  trail.setBoat(bow, stern, level.speed > 0.05 ? 0.75 : 0.55);
+  const speed = level.vel.length();
+  boat.pose(bPos, bTan, t, level.poling, level.mood);
+  boat.setLantern(level.respawnT > 0 ? 0 : (level.hull / 3) * (level.invuln > 0 ? 0.5 + 0.5 * Math.sin(t * 30) : 1));
+  bow.set(bPos.x + bTan.x * 2.6, bPos.z + bTan.z * 2.6);
+  stern.set(bPos.x - bTan.x * 2.8, bPos.z - bTan.z * 2.8);
+  trail.setBoat(bow, stern, 0.6 + Math.min(speed, 3) * 0.12);
 
-  // goal 1: the plug thins as it's cleared; shimmer once the boat is waiting
   const wu = water.material.uniforms;
   wu.uPlug.value.set(SPOTS.plug.x, SPOTS.plug.z, SPOTS.plug.r, 1 - THREE.MathUtils.smoothstep(level.plugCleared, 0, 1));
-  const hintK = THREE.MathUtils.smoothstep(level.waitT, 2.5, 5);
-  if (!level.done.plug && level.s >= level.sPlugStop - 1) wu.uHint.value.set(SPOTS.plug.x, SPOTS.plug.z, SPOTS.plug.r, hintK);
-  else if (level.s > level.sWindA && level.s < level.sWindB && level.speed < 0.35) wu.uHint.value.set(bPos.x - bTan.x * 5, bPos.z - bTan.z * 5, 4, hintK);
-  else wu.uHint.value.w *= Math.exp(-dt * 2);
-  // goal 2: mist bank burns off; a pool of light then opens up the way ahead
+  wu.uHint.value.w = 0;
   mistBank.amount = level.mist;
   const pools = shared.uPools.value;
   pools[0].set(SPOTS.tigerPool.x, SPOTS.tigerPool.z, SPOTS.tigerPool.r, 1);
   pools[1].set(SPOTS.mistBank.x, SPOTS.mistBank.z - 6, 11, level.done.mist ? Math.min(1, pools[1].w + dt * 0.4) : 0);
   pools[2].set(SPOTS.endPool.x, SPOTS.endPool.z, SPOTS.endPool.r, level.ending ? Math.min(1, pools[2].w + dt * 0.3) : 0);
-  // goal 4: tiger + rustling far-side tree
+
+  // tiger: stalks the bank; leaps in an arc when it pounces
   tiger.group.visible = level.tigerOpacity > 0.01;
-  tiger.group.position.set(level.tigerPos.x, heightAt(level.tigerPos.x, level.tigerPos.z) - 0.05, level.tigerPos.z);
+  const jump = Math.sin(level.tigerJump * Math.PI) * 2.2;
+  tiger.group.position.set(level.tigerPos.x, Math.max(heightAt(level.tigerPos.x, level.tigerPos.z), 0) - 0.05 + jump, level.tigerPos.z);
   tiger.group.rotation.y = level.tigerYaw;
+  tiger.group.rotation.z = level.tiger === 'pounce' ? Math.cos(level.tigerJump * Math.PI) * 0.35 : 0;
+  tiger.group.scale.y = level.tiger === 'crouch' ? 0.82 : 1;
   const tu = tiger.material.uniforms;
   tu.uOpacity.value = level.tigerOpacity;
   tu.uWalk.value = level.tigerWalk; tu.uWalkAmt.value = level.tigerWalkAmt;
   tu.uHeadYaw.value = level.headYaw; tu.uHeadPitch.value = level.headPitch;
   const lu = mangroves.leafMaterial.uniforms;
+  const tigerActive = level.tiger === 'stalk' || level.tiger === 'crouch' || level.tiger === 'retreat' || level.tiger === 'distracted';
   lu.uRustlePos.value.set(SPOTS.rustle.x, SPOTS.rustle.z, 9);
-  lu.uRustle.value = 0.25 + level.rustleNow * 1.6;
-  lu.uRustle.value *= level.tiger === 'watch' || level.tiger === 'distracted' ? 1 : 0;
-  lu.uLeafHint.value = level.tiger === 'watch' ? THREE.MathUtils.smoothstep(level.waitT, 2, 5) : 0;
+  lu.uRustle.value = tigerActive ? 0.2 + level.rustleNow * 1.6 : 0;
+  lu.uLeafHint.value = tigerActive && level.rustleCooldown <= 0 ? 1 : 0;
+  crocs.update(level.crocs);
+  trail.setWakes(level.crocs.slice(0, 4).map((c) => new THREE.Vector4(c.pos.x, c.pos.y, c.yaw, c.state === 'hunt' ? 1 : c.state === 'lurk' ? 0.15 : 0)));
+  // canopy cut-away centred on the boat's spot on screen
+  {
+    const sp = bPos.clone().setY(1).project(camera);
+    const w = renderer.domElement.width, h = renderer.domElement.height;
+    mangroves.leafMaterial.uniforms.uCut.value.set((sp.x * 0.5 + 0.5) * w, (sp.y * 0.5 + 0.5) * h, Math.min(w, h) * 0.3);
+  }
+  const lantern = new THREE.Vector3(bPos.x, 1.0, bPos.z);
+  fireflies.update(level.fireflies, t, lantern);
 
-  // ending: dawn opens up, camera pulls back, a soft title
+  // ending: dawn opens up, camera pulls back, a summary of the run
   const dawn = level.ending ? THREE.MathUtils.smoothstep(level.endT, 0, 9) : 0;
   shared.uDawn.value = dawn;
   if (level.ending) {
     endFocus.set(SPOTS.endPool.x * 0.65 + bPos.x * 0.35, SPOTS.endPool.z * 0.65 + bPos.z * 0.35 + 4);
     focus2.lerp(endFocus, 1 - Math.exp(-dt * 0.5));
     camDist += (64 - camDist) * (1 - Math.exp(-dt * 0.25));
-    endEl.style.opacity = String(THREE.MathUtils.smoothstep(level.endT, 15, 19));
+    endEl.style.opacity = '0';
+    if (level.endT > 14 && !summaryShown) {
+      summaryShown = true;
+      ui.summary({ fireflies: level.collected, total: level.fireflies.length, time: level.time, flames: level.hull, retries: level.respawns }, () => location.reload());
+    }
   }
-  const tigerNear = level.tigerOpacity * (level.tiger === 'watch' || level.tiger === 'enter' || level.tiger === 'distracted' ? 1 : 0.4);
-  audio.update(gust.strength, tigerNear, dawn);
+  const tension = level.tigerOpacity * (tigerActive ? 1 : 0.3) + (level.crocs.some((c) => c.state === 'hunt') ? 0.5 : 0);
+  audio.update(gust.strength, Math.min(1, tension), dawn);
 
-  // ---- guidance ----
-  const obj = level.objective();
-  ui.caption(obj ? obj.text : (level.started && !level.ending && level.s < 30 ? 'Guide the boatman home. Follow the channel north.' : ''));
-  for (const ev of level.events) { ui.success(SUCCESS[ev]); audio.chime(ev === 'home' ? 2 : 1); }
-  level.events.length = 0;
-  ui.progress([level.done.plug, level.done.mist, level.done.winding, level.done.tiger], level.goalIndex, level.started && !level.ending);
-  if (hintT >= 0) {
-    hintT += dt;
-    if (gust.strength > 0.3) gustTime += dt;
-    ui.showHint(hintT > 1.5 && hintT < 20 && gustTime < 4);
+  // ---- feedback + guidance ----
+  for (const ev of level.events) {
+    const line = SUCCESS[ev];
+    if (line) { ui.success(line); audio.chime(ev === 'home' ? 2 : 1); }
+    if (ev === 'hit') audio.thud();
+    if (ev === 'croc') audio.splash(1);
+    if (ev === 'crocDive') audio.splash(0.6);
+    if (ev === 'pounce') audio.growl();
+    if (ev === 'firefly') audio.ding();
   }
+  level.events.length = 0;
+  const obj = level.objective();
+  ui.caption(obj ? obj.text : '');
+  ui.status(level.hull, level.collected, level.started && !level.ending);
   ui.tick(dt);
+  // gentle "this way" arrows when the boat has stalled with nothing else to do
   let chev: { points: THREE.Vector3[]; tangents: THREE.Vector3[] } | null = null;
-  if (obj?.onBoat) {
+  if (level.started && !level.ending && speed < 0.5 && !obj?.ring) {
     chev = { points: [], tangents: [] };
     for (let i = 0; i < 4; i++) { const s2 = level.s + 5 + i * 2.6; chev.points.push(route.point(s2)); chev.tangents.push(route.tangent(s2)); }
   }
-  const groundY = obj ? (obj.y ?? Math.max(heightAt(obj.x, obj.z), 0)) : 0;
+  const ring = obj?.ring;
   markers.update(dt, t, {
-    target: obj ? { x: obj.x, y: groundY, z: obj.z, r: obj.r, progress: obj.progress } : null,
+    target: ring ? { x: ring.x, y: ring.y ?? Math.max(heightAt(ring.x, ring.z), 0), z: ring.z, r: ring.r, progress: ring.progress } : null,
     chevrons: chev,
     gust: { x: gust.pos.x, z: gust.pos.y, r: gust.radius, strength: gust.strength, visible: level.started && !level.ending },
   });
+  streaks.update(dt, t, gust.pos.x, gust.pos.y, gust.strength, level.started && !level.ending && !params.has('view'));
   // ?view=tiger|boat: model viewer — pose the model side-on in a light pool
   const view = params.get('view');
   if (view) {
     const vp = new THREE.Vector3(SPOTS.tigerPool.x, heightAt(SPOTS.tigerPool.x, SPOTS.tigerPool.z) - 0.05, SPOTS.tigerPool.z);
     shared.uPools.value[0].set(vp.x, vp.z, 9, 1);
     if (view === 'tiger') {
-      tiger.group.visible = true; tiger.group.position.copy(vp); tiger.group.rotation.y = Math.PI;
+      tiger.group.visible = true; tiger.group.position.copy(vp); tiger.group.rotation.set(0, Math.PI, 0); tiger.group.scale.y = 1;
       tu.uOpacity.value = 1; tu.uWalkAmt.value = Number(params.get('walk') ?? 0); tu.uWalk.value = t * 3;
       tu.uHeadYaw.value = 0; tu.uHeadPitch.value = 0;
     } else {
-      const wp = route.point(level.sTigerStop);
+      const wp = route.point(level.sTigerA);
       shared.uPools.value[0].set(wp.x, wp.z, 9, 1);
       boat.group.position.set(wp.x, -0.2, wp.z); boat.group.rotation.set(0, Math.PI * 0.5, 0);
-      (window as unknown as { __boatAt: number[] }).__boatAt = [wp.x, wp.z];
     }
   }
 }

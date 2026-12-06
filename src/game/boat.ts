@@ -50,7 +50,7 @@ const M = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy =
 
 export function lowPolyMaterial(shared: Shared) {
   return new THREE.ShaderMaterial({
-    uniforms: { ...shared, uInside: { value: 0.72 } },
+    uniforms: { ...shared, uInside: { value: 0.72 }, uLantern: { value: 1 } },
     vertexShader: /* glsl */ `
       attribute vec3 color;
       attribute float aEmit;
@@ -62,7 +62,7 @@ export function lowPolyMaterial(shared: Shared) {
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON_GLSL}
-      uniform float uInside;
+      uniform float uInside, uLantern;
       varying vec3 vWorld; varying vec3 vN; varying vec3 vCol; varying float vEmit;
       void main(){
         vec3 n = normalize(vN);
@@ -76,7 +76,7 @@ export function lowPolyMaterial(shared: Shared) {
         vec3 col = base * L;
         float fill = 0.35 + 0.25 * n.y;
         col = max(col, base * fill * vec3(0.75, 0.85, 0.9));
-        col = mix(col, base * 2.6, vEmit);
+        col = mix(col, mix(base * 0.18, base * 3.2, uLantern), vEmit);
         col = applyFog(col, vWorld);
         gl_FragColor = vec4(col, 1.0);
       }`,
@@ -206,6 +206,8 @@ export function createBoat(shared: Shared) {
 
   return {
     group,
+    /** lantern brightness 0..1 — it doubles as the boat's health */
+    setLantern(k: number) { mat.uniforms.uLantern.value = k; },
     /** poling: 0..1 how hard the boatman poles; mood: 0 relaxed, 1 frozen (tiger) */
     pose(p: THREE.Vector3, tangent: THREE.Vector3, t: number, poling: number, mood: number) {
       group.position.set(p.x, -0.2 + Math.sin(t * 1.3) * 0.03, p.z);

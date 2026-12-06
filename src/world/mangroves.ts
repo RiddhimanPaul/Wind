@@ -202,6 +202,7 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
       uRustle: { value: 0 },
       uRustlePos: { value: new THREE.Vector3(0, 0, 9) }, // x, z, radius
       uLeafHint: { value: 0 },
+      uCut: { value: new THREE.Vector3(-999, -999, 0) }, // screen-space cut-away around the boat (px x, px y, radius)
     },
     vertexShader: /* glsl */ `
       ${COMMON_GLSL}
@@ -238,6 +239,7 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
       ${COMMON_GLSL}
       uniform vec3 uLeafDeep, uLeafShade, uLeafMid, uLeafLit;
       uniform float uLeafHint;
+      uniform vec3 uCut;
       varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vSeed; varying float vDepth; varying float vNear;
       void main(){
         // ragged stippled blob of leaves
@@ -246,6 +248,11 @@ export function createMangroves(shared: Shared, heightAt: (x: number, z: number)
         float n = texture2D(tNoise, vUv * 0.35 + vSeed * 3.1).b;
         float n2 = texture2D(tNoise, vUv * 0.9 + vSeed * 1.7).g;
         if (d > 0.62 + (n - 0.5) * 0.9 + (n2 - 0.5) * 0.3) discard;
+        // soft cut-away: leaves thin out around the boat so it is never lost under the canopy
+        float cd = length(gl_FragCoord.xy - uCut.xy) / max(uCut.z, 1.0);
+        float keep = smoothstep(0.55, 1.0, cd);
+        float dith = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+        if (dith > keep && vWorld.y > 3.0) discard;
         vec3 nn = normalize(vN);
         float ndl = dot(nn, uSunDir);
         float pool = canopyLit(vWorld);

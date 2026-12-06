@@ -47,12 +47,14 @@ export class WindTrail {
         uBoatA: { value: new THREE.Vector2() },
         uBoatB: { value: new THREE.Vector2() },
         uBoatR: { value: 0 },
+        uWakes: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
       },
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D tPrev, tNoise;
         uniform vec2 uShift, uCenter, uA, uB, uVel, uBoatA, uBoatB;
         uniform float uBoatR;
+        uniform vec4 uWakes[4]; // x, z, heading, strength
         uniform float uTexel, uSize, uRadius, uStrength, uDt, uTime;
         varying vec2 vUv;
         vec4 prevAt(vec2 uv){
@@ -105,6 +107,18 @@ export class WindTrail {
               o.xy = mix(o.xy, (bd > 1e-3 ? off / bd : vec2(0.0)) * 0.8, bk * 0.3);
             }
           }
+          // crocodiles plough a V through the weed
+          for (int i = 0; i < 4; i++) {
+            vec4 wk = uWakes[i];
+            if (wk.w <= 0.0) continue;
+            vec2 fwd = vec2(sin(wk.z), cos(wk.z));
+            vec2 rel = w - wk.xy;
+            float along = dot(rel, fwd), side = dot(rel, vec2(fwd.y, -fwd.x));
+            float vee = (1.0 - smoothstep(0.0, 0.5, abs(abs(side) - max(-along, 0.0) * 0.45))) * step(along, 0.6) * (1.0 - smoothstep(2.0, 6.0, -along));
+            float body = 1.0 - smoothstep(0.5, 1.1, length(vec2(side, along * 0.45)));
+            float k2 = max(vee, body) * wk.w;
+            o.a = min(o.a + k2 * uDt * 5.0, 1.0);
+          }
           gl_FragColor = o;
         }`,
     });
@@ -116,6 +130,9 @@ export class WindTrail {
   /**
    * a,b: gust segment this frame (world xz). strength 0..~1.6.
    */
+  /** crocodile wakes: up to 4 (x, z, heading, strength) */
+  setWakes(w: THREE.Vector4[]) { w.forEach((v, i) => (this.mat.uniforms.uWakes.value as THREE.Vector4[])[i].copy(v)); }
+
   /** boat wake segment (bow, stern, half-width); r = 0 disables */
   setBoat(a: THREE.Vector2, b: THREE.Vector2, r: number) {
     const u = this.mat.uniforms;

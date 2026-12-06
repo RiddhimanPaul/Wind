@@ -112,6 +112,47 @@ export class Ambience {
     });
   }
 
+  private burst(seconds: number, filter: BiquadFilterType, freq: number, gain: number, q = 1, decay = 4) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const buf = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-(i / d.length) * decay);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const f = ctx.createBiquadFilter(); f.type = filter; f.frequency.value = freq; f.Q.value = q;
+    const g = ctx.createGain(); g.gain.value = gain;
+    src.connect(f).connect(g).connect(this.master); src.start();
+  }
+  /** wooden knock when the hull hits something */
+  thud() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'triangle';
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.25);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.4);
+    this.burst(0.15, 'bandpass', 900, 0.25, 2, 8);
+  }
+  splash(k = 1) { this.burst(0.7, 'bandpass', 1400, 0.45 * k, 0.6, 5); this.burst(0.4, 'lowpass', 300, 0.3 * k, 0.7, 6); }
+  growl() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(70, t); o.frequency.linearRampToValueAtTime(52, t + 0.9);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 28; const la = ctx.createGain(); la.gain.value = 18; lfo.connect(la).connect(o.frequency);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0, t); g.gain.linearRampToValueAtTime(0.28, t + 0.08); g.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+    o.connect(f).connect(g).connect(this.master); o.start(t); lfo.start(t); o.stop(t + 1.05); lfo.stop(t + 1.05);
+  }
+  ding() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    for (const [f, d] of [[1318.5, 0], [1975.5, 0.07]] as const) {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(0.06, t + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0005, t + d + 0.8);
+      o.connect(g).connect(this.master); o.start(t + d); o.stop(t + d + 0.85);
+    }
+  }
+
   private chirp(level: number) {
     const ctx = this.ctx!;
     if (level <= 0.05) return;
