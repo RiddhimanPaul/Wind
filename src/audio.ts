@@ -93,6 +93,25 @@ export class Ambience {
     if (t > this.nextPlip) { this.plip(); this.nextPlip = t + 1.5 + Math.random() * 4; }
   }
 
+  /** soft pentatonic bell when a goal is completed (n=2: the bigger homecoming chord) */
+  chime(n = 1) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const notes = n > 1 ? [523.25, 659.25, 783.99, 1046.5] : [659.25, 987.77];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2.01;
+      const g = ctx.createGain(); const g2 = ctx.createGain(); g2.gain.value = 0.25;
+      const st = t + i * 0.14;
+      g.gain.setValueAtTime(0, st);
+      g.gain.linearRampToValueAtTime(0.07, st + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0005, st + 2.2);
+      o.connect(g); o2.connect(g2).connect(g); g.connect(this.master);
+      o.start(st); o2.start(st); o.stop(st + 2.3); o2.stop(st + 2.3);
+    });
+  }
+
   private chirp(level: number) {
     const ctx = this.ctx!;
     if (level <= 0.05) return;

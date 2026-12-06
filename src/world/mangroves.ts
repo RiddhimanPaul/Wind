@@ -35,7 +35,7 @@ function tube(curve: THREE.Curve<THREE.Vector3>, segs: number, radial: number, r
 export function placeTrees(heightAt: (x: number, z: number) => number, count = 64,
   forced: { x: number; z: number; r: number }[] = [], keepClear: { x: number; z: number; r: number }[] = []): Tree[] {
   const rnd = mulberry32(2024);
-  const trees: Tree[] = forced.map((f) => ({ x: f.x, z: f.z, r: f.r, h: 15, ground: Math.max(heightAt(f.x, f.z), 0.3) }));
+  const trees: Tree[] = forced.map((f) => ({ x: f.x, z: f.z, r: f.r, h: 8, ground: Math.max(heightAt(f.x, f.z), 0.3) }));
   let tries = 0;
   while (trees.length < count && tries < 6000) {
     tries++;

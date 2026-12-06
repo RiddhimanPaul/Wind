@@ -16,6 +16,8 @@ import { createBoat } from './game/boat';
 import { createTiger } from './game/tiger';
 import { createMistBank } from './world/atmosphere';
 import { Ambience } from './audio';
+import { UI } from './game/ui';
+import { createMarkers } from './game/markers';
 import { createTerrain } from './world/terrain';
 import { createGrass } from './world/grass';
 import { createWater } from './world/water';
@@ -72,7 +74,7 @@ const mangroves = createMangroves(shared, heightAt, trees);
 scene.add(mangroves.group);
 
 let grass = createGrass(shared, QUALITY[quality].blades, QUALITY[quality].tile);
-scene.add(grass.mesh);
+if (!params.has('view')) scene.add(grass.mesh);
 
 let post = createPost(renderer, scene, camera, quality, useKuwahara(quality), noiseTex);
 post.setSize(window.innerWidth, window.innerHeight);
@@ -82,7 +84,7 @@ const camPos = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 const focus2 = new THREE.Vector2(SPOTS.start.x, SPOTS.start.z);
 const CAM_PITCH = THREE.MathUtils.degToRad(58);
-const CAM_DIST = 36;
+const CAM_DIST = 42;
 const camParam = params.get('cam');
 const gust = new Gust(renderer.domElement);
 const LIMIT = 150;
@@ -102,13 +104,20 @@ function placeCamera(dt: number) {
     camTarget.set(v[3], v[4], v[5]);
     focus2.set(v[3], v[5]);
   } else {
-    // follow the gust lazily, only once it strays beyond a calm dead-zone
-    const dx = gust.pos.x - focus2.x, dz = gust.pos.y - focus2.y;
-    const d = Math.hypot(dx, dz), dead = 7;
-    if (d > dead && !level.ending) {
+    // follow the boat, leaning toward whatever needs the wind right now
+    if (!level.ending) {
+      const bp = level.boatPos(), bt = level.boatTangent();
+      let fx = bp.x + bt.x * 7, fz = bp.z + bt.z * 7;
+      const obj = level.objective();
+      if (obj && !obj.onBoat) { fx = THREE.MathUtils.lerp(bp.x, obj.x, 0.5); fz = THREE.MathUtils.lerp(bp.z, obj.z, 0.5); }
+      if (obj?.id === 3) { // tiger: frame the boat, the tiger and the tree to rustle together
+        fx = (bp.x + level.tigerPos.x + obj.x) / 3; fz = (bp.z + level.tigerPos.z + obj.z) / 3 - 3;
+      }
+      const wantDist = obj?.id === 3 ? 56 : CAM_DIST;
+      camDist += (wantDist - camDist) * (1 - Math.exp(-dt * 0.8));
       const k = 1 - Math.exp(-dt * 0.9);
-      focus2.x += (dx / d) * (d - dead) * k;
-      focus2.y += (dz / d) * (d - dead) * k;
+      focus2.x += (fx - focus2.x) * k;
+      focus2.y += (fz - focus2.y) * k;
     }
     focus2.x = THREE.MathUtils.clamp(focus2.x, -LIMIT, LIMIT);
     focus2.y = THREE.MathUtils.clamp(focus2.y, -LIMIT * 1.3, LIMIT);
@@ -164,11 +173,23 @@ const mistBank = createMistBank(shared, SPOTS.mistBank.x, SPOTS.mistBank.z, SPOT
 scene.add(mistBank.group);
 const audio = new Ambience();
 renderer.domElement.addEventListener('pointerdown', () => audio.start());
+// guidance: intro card, captions, progress pips, world markers
+const skipIntro = params.has('at') || params.has('autoplay') || params.has('view') || params.has('demo') || params.has('cam');
+const ui = new UI(() => { level.started = true; audio.start(); hintT = 0; }, !skipIntro);
+const markers = createMarkers();
+scene.add(markers.group);
+let hintT = -1; // seconds since start; the controls hint shows for a while
+let gustTime = 0;
+const SUCCESS: Record<string, string> = {
+  plug: 'The channel is clear.', mist: 'The way home is revealed.', winding: 'Through the bends.',
+  tiger: 'The tiger slips away into the trees.', home: 'Open water. Home at last.',
+};
 window.addEventListener('keydown', (e) => { if (e.key === 'm' || e.key === 'M') audio.setMuted(!audio.muted); });
 const endEl = document.getElementById('end') as HTMLDivElement;
 
 // ?at=plug|mist|winding|tiger|end jumps straight to a goal (debug / screenshots)
 const at = params.get('at');
+if (skipIntro) level.started = true;
 if (at) {
   const jump: Record<string, number> = {
     plug: level.sPlugStop - 2, mist: level.sMistStop - 2, winding: level.sWindA + 3, tiger: Math.max(level.sWindB + 0.5, level.sTigerStop - 3), end: level.sEnd - 1,
@@ -193,9 +214,9 @@ if (params.has('autoplay')) {
     if (!level.done.mist && level.s >= level.sMistStop - 3) { const [a, b] = wob(8); return [SPOTS.mistBank.x + a, SPOTS.mistBank.z + b, true]; }
     if (level.tiger === 'watch') { const [a, b] = wob(2.5); return [SPOTS.rustle.x + a, SPOTS.rustle.z + b, true]; }
     if (level.s > level.sWindA && level.s < level.sWindB) {
-      // sweep from behind the boat forward along it, over and over
-      const ph = (t * 0.8) % 1;
-      return [tmp.x + tan.x * (-6 + ph * 10), tmp.z + tan.z * (-6 + ph * 10), true];
+      // blow on the boat
+      const [a, b] = wob(1.5);
+      return [tmp.x + a, tmp.z + b, true];
     }
     return [tmp.x + 6, tmp.z - 4, false];
   };
@@ -232,7 +253,7 @@ function updateLevel(dt: number, t: number) {
   pools[2].set(SPOTS.endPool.x, SPOTS.endPool.z, SPOTS.endPool.r, level.ending ? Math.min(1, pools[2].w + dt * 0.3) : 0);
   // goal 4: tiger + rustling far-side tree
   tiger.group.visible = level.tigerOpacity > 0.01;
-  tiger.group.position.copy(level.tigerPos);
+  tiger.group.position.set(level.tigerPos.x, heightAt(level.tigerPos.x, level.tigerPos.z) - 0.05, level.tigerPos.z);
   tiger.group.rotation.y = level.tigerYaw;
   const tu = tiger.material.uniforms;
   tu.uOpacity.value = level.tigerOpacity;
@@ -255,6 +276,46 @@ function updateLevel(dt: number, t: number) {
   }
   const tigerNear = level.tigerOpacity * (level.tiger === 'watch' || level.tiger === 'enter' || level.tiger === 'distracted' ? 1 : 0.4);
   audio.update(gust.strength, tigerNear, dawn);
+
+  // ---- guidance ----
+  const obj = level.objective();
+  ui.caption(obj ? obj.text : (level.started && !level.ending && level.s < 30 ? 'Guide the boatman home. Follow the channel north.' : ''));
+  for (const ev of level.events) { ui.success(SUCCESS[ev]); audio.chime(ev === 'home' ? 2 : 1); }
+  level.events.length = 0;
+  ui.progress([level.done.plug, level.done.mist, level.done.winding, level.done.tiger], level.goalIndex, level.started && !level.ending);
+  if (hintT >= 0) {
+    hintT += dt;
+    if (gust.strength > 0.3) gustTime += dt;
+    ui.showHint(hintT > 1.5 && hintT < 20 && gustTime < 4);
+  }
+  ui.tick(dt);
+  let chev: { points: THREE.Vector3[]; tangents: THREE.Vector3[] } | null = null;
+  if (obj?.onBoat) {
+    chev = { points: [], tangents: [] };
+    for (let i = 0; i < 4; i++) { const s2 = level.s + 5 + i * 2.6; chev.points.push(route.point(s2)); chev.tangents.push(route.tangent(s2)); }
+  }
+  const groundY = obj ? (obj.y ?? Math.max(heightAt(obj.x, obj.z), 0)) : 0;
+  markers.update(dt, t, {
+    target: obj ? { x: obj.x, y: groundY, z: obj.z, r: obj.r, progress: obj.progress } : null,
+    chevrons: chev,
+    gust: { x: gust.pos.x, z: gust.pos.y, r: gust.radius, strength: gust.strength, visible: level.started && !level.ending },
+  });
+  // ?view=tiger|boat: model viewer — pose the model side-on in a light pool
+  const view = params.get('view');
+  if (view) {
+    const vp = new THREE.Vector3(SPOTS.tigerPool.x, heightAt(SPOTS.tigerPool.x, SPOTS.tigerPool.z) - 0.05, SPOTS.tigerPool.z);
+    shared.uPools.value[0].set(vp.x, vp.z, 9, 1);
+    if (view === 'tiger') {
+      tiger.group.visible = true; tiger.group.position.copy(vp); tiger.group.rotation.y = Math.PI;
+      tu.uOpacity.value = 1; tu.uWalkAmt.value = Number(params.get('walk') ?? 0); tu.uWalk.value = t * 3;
+      tu.uHeadYaw.value = 0; tu.uHeadPitch.value = 0;
+    } else {
+      const wp = route.point(level.sTigerStop);
+      shared.uPools.value[0].set(wp.x, wp.z, 9, 1);
+      boat.group.position.set(wp.x, -0.2, wp.z); boat.group.rotation.set(0, Math.PI * 0.5, 0);
+      (window as unknown as { __boatAt: number[] }).__boatAt = [wp.x, wp.z];
+    }
+  }
 }
 
 // ---- loop ----
